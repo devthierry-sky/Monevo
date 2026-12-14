@@ -1,5 +1,11 @@
 import Dashboard from './Dashboard'
 import Transactions from './Transactions'
+import Budgets from './budgets/Budgets'
+import Goals from './goals/Goals'
+import Investments from './investments/Investments'
+import Categories from './categories/Categories'
+import Settings from './settings/Settings'
+import RecurringBills from './recurring-bills/RecurringBillsPage'
 
 function PageContent({ activePage }) {
   switch (activePage) {
@@ -10,22 +16,25 @@ function PageContent({ activePage }) {
       return <Transactions />
 
     case 'budgets':
-      return <h2>Orçamentos</h2>
+      return <Budgets />
 
     case 'goals':
-      return <h2>Metas</h2>
+      return <Goals />
 
     case 'investments':
-      return <h2>Investimentos</h2>
+      return <Investments />
 
     case 'categories':
-      return <h2>Categorias</h2>
+      return <Categories />
+
+    case 'recurring-bills':
+      return <RecurringBills />
 
     case 'settings':
-      return <h2>Configurações</h2>
+      return <Settings />
 
     default:
-      return <h2>Dashboard</h2>
+      return <Dashboard />
   }
 }
 
