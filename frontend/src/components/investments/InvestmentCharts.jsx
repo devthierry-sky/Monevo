@@ -1,614 +1,483 @@
+import { useId, useState } from 'react'
 import { formatCurrency } from '../../utils/formatters'
-import { 
-  Wallet, 
-  ArrowDownCircle, 
-  TrendingUp, 
-  Percent, 
-  Sun 
-} from 'lucide-react'
 import '../../App.css'
 
-// Donut/Pie Chart Component
-export function DonutChart({ 
-  data, 
-  colors, 
-  size = 200, 
-  strokeWidth = 24,
-  showLabels = true,
-  labelFormatter = (v) => v
+const DONUT_SIZE = 240
+const DONUT_STROKE = 26
+const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE * 2) / 2
+const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS
+
+function niceCeil(value) {
+  if (!Number.isFinite(value) || value <= 0) return 1
+  const exponent = Math.floor(Math.log10(value))
+  const fraction = value / (10 ** exponent)
+  const niceFraction = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10
+  return niceFraction * (10 ** exponent)
+}
+
+function formatCompactCurrency(value) {
+  const absolute = Math.abs(value)
+  if (absolute >= 1000000) return `R$ ${(value / 1000000).toFixed(1)} mi`
+  if (absolute >= 1000) return `R$ ${Math.round(value / 1000)} mil`
+  return `R$ ${Math.round(value)}`
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max)
+}
+
+function getLabelStep(length, maxLabels = 8) {
+  return Math.max(1, Math.ceil(length / maxLabels))
+}
+
+export function DonutChart({
+  data,
+  centerLabel = 'Total aportado',
+  formatValue = formatCurrency,
+  ariaLabel = 'Distribuição dos aportes por classe de ativo'
 }) {
-  const total = data.reduce((sum, d) => sum + d.value, 0)
-  const radius = (size - strokeWidth) / 2
-  const circumference = 2 * Math.PI * radius
+  const [activeIndex, setActiveIndex] = useState(null)
+  const total = data.reduce((sum, item) => sum + item.value, 0)
+  const activeItem = activeIndex === null ? null : data[activeIndex]
+  const centerValue = activeItem ? activeItem.value : total
+  const centerCaption = activeItem
+    ? `${activeItem.label} · ${total > 0 ? ((activeItem.value / total) * 100).toFixed(1) : 0}%`
+    : centerLabel
+
+  const segments = data.reduce((acc, item) => {
+    const fraction = total > 0 ? item.value / total : 0
+    const length = fraction * DONUT_CIRCUMFERENCE
+    const start = acc.length > 0 ? acc[acc.length - 1].end : 0
+    acc.push({ ...item, fraction, length, start, end: start + length })
+    return acc
+  }, [])
 
   return (
-    <div className="donut-chart" style={{ width: size, height: size, position: 'relative' }}>
-      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+    <div className="investment-donut">
+      <svg
+        className="investment-donut-svg"
+        viewBox={`0 0 ${DONUT_SIZE} ${DONUT_SIZE}`}
+        role="img"
+        aria-label={ariaLabel}
+      >
+        <circle
+          cx={DONUT_SIZE / 2}
+          cy={DONUT_SIZE / 2}
+          r={DONUT_RADIUS}
+          fill="none"
+          stroke="var(--color-bg-secondary)"
+          strokeWidth={DONUT_STROKE}
+        />
+
+        <g transform={`rotate(-90 ${DONUT_SIZE / 2} ${DONUT_SIZE / 2})`}>
+          {segments.map((item, index) => (
+            <circle
+              key={item.label}
+              cx={DONUT_SIZE / 2}
+              cy={DONUT_SIZE / 2}
+              r={DONUT_RADIUS}
+              fill="none"
+              stroke={item.color}
+              strokeWidth={activeIndex === index ? DONUT_STROKE + 4 : DONUT_STROKE}
+              strokeDasharray={`${item.length} ${Math.max(DONUT_CIRCUMFERENCE - item.length, 0)}`}
+              strokeDashoffset={-item.start}
+              className="investment-donut-segment"
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseLeave={() => setActiveIndex(null)}
+            >
+              <title>
+                {`${item.label}: ${formatValue(item.value)} (${(item.fraction * 100).toFixed(1)}%)`}
+              </title>
+            </circle>
+          ))}
+        </g>
+
+        <text
+          x={DONUT_SIZE / 2}
+          y={DONUT_SIZE / 2 - 6}
+          textAnchor="middle"
+          className="investment-donut-value"
+        >
+          {formatValue(centerValue)}
+        </text>
+        <text
+          x={DONUT_SIZE / 2}
+          y={DONUT_SIZE / 2 + 16}
+          textAnchor="middle"
+          className="investment-donut-caption"
+        >
+          {centerCaption}
+        </text>
+      </svg>
+
+      <ul className="investment-donut-legend" aria-label="Legenda da alocação">
         {data.map((item, index) => {
           const percentage = total > 0 ? (item.value / total) * 100 : 0
-          const strokeDashoffset = circumference - (percentage / 100) * circumference
-          const color = colors[index % colors.length]
-          
           return (
-            <g key={item.label}>
-              <circle
-                cx={size / 2}
-                cy={size / 2}
-                r={radius}
-                fill="none"
-                stroke={color}
-                strokeWidth={strokeWidth}
-                strokeDasharray={circumference}
-                strokeDashoffset={strokeDashoffset}
-                strokeLinecap="round"
-                style={{ 
-                  transition: 'stroke-dashoffset 0.8s ease-out',
-                  filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.2))'
-                }}
+            <li
+              key={item.label}
+              className={activeIndex === index ? 'is-active' : ''}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseLeave={() => setActiveIndex(null)}
+            >
+              <span
+                className="investment-donut-dot"
+                style={{ background: item.color }}
+                aria-hidden="true"
               />
+              <span className="investment-donut-label">{item.label}</span>
+              <span className="investment-donut-numbers">
+                {formatValue(item.value)} · {percentage.toFixed(1)}%
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+export function PortfolioEvolutionChart({
+  data,
+  formatValue = formatCurrency,
+  ariaLabel = 'Evolução do patrimônio investido por aportes acumulados'
+}) {
+  const [hoverIndex, setHoverIndex] = useState(null)
+  const gradientId = useId().replace(/:/g, '')
+
+  if (!data.length) return null
+
+  const width = 760
+  const height = 320
+  const padding = { top: 24, right: 18, bottom: 38, left: 74 }
+  const chartWidth = width - padding.left - padding.right
+  const chartHeight = height - padding.top - padding.bottom
+  const maxCumulative = Math.max(...data.map(item => item.cumulative), 1)
+  const maxContribution = Math.max(...data.map(item => item.contribution), 1)
+  const yMax = niceCeil(maxCumulative)
+  const labelStep = getLabelStep(data.length)
+
+  const xScale = (index) => (
+    data.length > 1
+      ? padding.left + (index * chartWidth) / (data.length - 1)
+      : padding.left + chartWidth / 2
+  )
+  const yScale = (value) => padding.top + chartHeight - ((value / yMax) * chartHeight)
+  const baseline = padding.top + chartHeight
+
+  const linePoints = data
+    .map((item, index) => `${xScale(index)},${yScale(item.cumulative)}`)
+    .join(' ')
+  const areaPath = `M ${xScale(0)},${baseline} L ${linePoints} L ${xScale(data.length - 1)},${baseline} Z`
+
+  const handlePointerMove = (event) => {
+    if (data.length < 2) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const relativeX = ((event.clientX - rect.left) / rect.width) * width
+    const index = Math.round((relativeX - padding.left) / (chartWidth / (data.length - 1)))
+    setHoverIndex(clamp(index, 0, data.length - 1))
+  }
+
+  const active = hoverIndex === null ? null : data[hoverIndex]
+  const activeX = hoverIndex === null ? 0 : xScale(hoverIndex)
+  const activeY = active ? yScale(active.cumulative) : 0
+  const tooltipWidth = 200
+  const tooltipX = clamp(
+    activeX - tooltipWidth / 2,
+    padding.left,
+    width - padding.right - tooltipWidth
+  )
+
+  return (
+    <div className="investment-chart">
+      <svg
+        className="investment-chart-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={ariaLabel}
+        onMouseMove={handlePointerMove}
+        onMouseLeave={() => setHoverIndex(null)}
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--color-brand-primary)" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="var(--color-brand-primary)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+          const value = yMax * fraction
+          const y = yScale(value)
+          return (
+            <g key={fraction}>
+              <line
+                x1={padding.left}
+                y1={y}
+                x2={width - padding.right}
+                y2={y}
+                className="investment-chart-grid"
+              />
+              <text
+                x={padding.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="investment-chart-axis"
+              >
+                {formatCompactCurrency(value)}
+              </text>
             </g>
           )
         })}
-      </svg>
-      
-      {showLabels && (
-        <div className="donut-legend" style={{ 
-          position: 'absolute', 
-          bottom: 0, 
-          left: '50%', 
-          transform: 'translateX(-50%)',
-          display: 'flex', 
-          flexWrap: 'wrap', 
-          justifyContent: 'center', 
-          gap: '8px 16px',
-          marginTop: '12px',
-          pointerEvents: 'none'
-        }}>
-          {data.map((item, index) => {
-            const percentage = total > 0 ? ((item.value / total) * 100).toFixed(1) : 0
-            const color = colors[index % colors.length]
-            return (
-              <div key={item.label} className="legend-item" style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                gap: '6px',
-                fontSize: '12px',
-                color: 'var(--color-text-secondary)'
-              }}>
-                <span 
-                  className="legend-color" 
-                  style={{ 
-                    width: '10px', 
-                    height: '10px', 
-                    borderRadius: '2px', 
-                    background: color,
-                    flexShrink: 0
-                  }} 
-                />
-                <span className="legend-label">{item.label}</span>
-                <span className="legend-value" style={{ 
-                  color: 'var(--color-text-primary)', 
-                  fontWeight: 600,
-                  fontVariant: 'tabular-nums'
-                }}>
-                  {labelFormatter(item.value)} ({percentage}%)
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
 
-// Line Chart Component for Portfolio Evolution
-export function LineChart({ 
-  data, 
-  xKey = 'date', 
-  yKeys = [], 
-  colors = [], 
-  width = 600, 
-  height = 300,
-  padding = { top: 20, right: 80, bottom: 40, left: 60 },
-  formatX = (d) => d,
-  formatY = (d) => formatCurrency(d),
-  showDots = true,
-  showArea = true
-}) {
-  if (!data.length || !yKeys.length) return null
-
-  const chartWidth = width - padding.left - padding.right
-  const chartHeight = height - padding.top - padding.bottom
-
-  // Find min/max for y-axis
-  const allValues = data.flatMap(d => yKeys.map(key => d[key]))
-  const minValue = Math.min(...allValues)
-  const maxValue = Math.max(...allValues)
-  const valueRange = maxValue - minValue || 1
-
-  // Find min/max for x-axis (assuming date or numeric)
-  const xValues = data.map(d => d[xKey])
-  const xMin = Math.min(...xValues)
-  const xMax = Math.max(...xValues)
-  const xRange = xMax - xMin || 1
-
-  const scaleX = (x) => ((x - xMin) / xRange) * chartWidth
-  const scaleY = (y) => chartHeight - ((y - minValue) / valueRange) * chartHeight
-
-  // Generate y-axis ticks
-  const yTicks = 5
-  const yTickValues = Array.from({ length: yTicks }, (_, i) => 
-    minValue + (valueRange * i) / (yTicks - 1)
-  ).reverse()
-
-  return (
-    <div className="line-chart" style={{ width, height, fontFamily: 'var(--font-sans)' }}>
-      <svg width={width} height={height} style={{ overflow: 'visible' }}>
-        <defs>
-          {yKeys.map((key, index) => (
-            <linearGradient key={key} id={`gradient-${key}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={colors[index % colors.length]} stopOpacity={0.3} />
-              <stop offset="100%" stopColor={colors[index % colors.length]} stopOpacity={0} />
-            </linearGradient>
-          ))}
-        </defs>
-
-        {/* Grid lines */}
-        <g className="grid-lines" stroke="var(--color-border-primary)" strokeWidth="0.5" opacity="0.5">
-          {yTickValues.map((value) => (
-            <line 
-              key={value}
-              x1={padding.left} 
-              y1={padding.top + scaleY(value)} 
-              x2={width - padding.right} 
-              y2={padding.top + scaleY(value)} 
-              strokeDasharray="4,4"
-            />
-          ))}
-          {/* Vertical grid lines */}
-          {data.map((_, i) => (
-            <line 
-              key={i}
-              x1={padding.left + scaleX(data[i][xKey])} 
-              y1={padding.top} 
-              x2={padding.left + scaleX(data[i][xKey])} 
-              y2={height - padding.bottom} 
-            />
-          ))}
-        </g>
-
-        {/* Y-axis labels */}
-        <g className="y-axis-labels" fontSize="11" fill="var(--color-text-tertiary)" textAnchor="end">
-          {yTickValues.map((value) => (
-            <text 
-              key={value}
-              x={padding.left - 8} 
-              y={padding.top + scaleY(value) + 4}
-              dominantBaseline="middle"
+        {data.map((item, index) => {
+          if (item.contribution <= 0) return null
+          const barHeight = (item.contribution / maxContribution) * chartHeight * 0.22
+          const barWidth = Math.min(18, (chartWidth / data.length) * 0.46)
+          return (
+            <rect
+              key={`bar-${item.month}`}
+              x={xScale(index) - barWidth / 2}
+              y={baseline - barHeight}
+              width={barWidth}
+              height={barHeight}
+              rx={4}
+              className="investment-chart-contribution-bar"
             >
-              {formatY(value)}
-            </text>
-          ))}
-        </g>
+              <title>{`${item.label}: ${formatValue(item.contribution)}`}</title>
+            </rect>
+          )
+        })}
 
-        {/* X-axis labels */}
-        <g className="x-axis-labels" fontSize="11" fill="var(--color-text-tertiary)" textAnchor="middle" dominantBaseline="hanging">
-          {data.map((d, i) => (
-            <text 
-              key={i}
-              x={padding.left + scaleX(d[xKey])} 
-              y={height - padding.bottom + 8}
-            >
-              {formatX(d[xKey])}
-            </text>
-          ))}
-        </g>
+        <path d={areaPath} fill={`url(#${gradientId})`} />
+        <path
+          d={`M ${linePoints}`}
+          fill="none"
+          stroke="var(--color-brand-primary)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-        {/* Lines and Areas */}
-        <g className="series">
-          {yKeys.map((key, index) => {
-            const color = colors[index % colors.length]
-            const points = data.map((d, i) => 
-              `${padding.left + scaleX(d[xKey])},${padding.top + scaleY(d[key])}`
-            ).join(' ')
-
-            return (
-              <g key={key}>
-                {showArea && (
-                  <path
-                    d={`M ${padding.left},${height - padding.bottom} 
-                       L ${points} 
-                       L ${width - padding.right},${height - padding.bottom} 
-                       Z`}
-                    fill={`url(#gradient-${key})`}
-                    opacity={0.6}
-                  />
-                )}
-                <path
-                  d={`M ${points}`}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth={2.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ 
-                    filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.1))',
-                    transition: 'stroke-dashoffset 0.8s ease-out'
-                  }}
-                />
-                {showDots && data.map((d, i) => (
-                  <circle
-                    key={`${key}-${i}`}
-                    cx={padding.left + scaleX(d[xKey])}
-                    cy={padding.top + scaleY(d[key])}
-                    r={4}
-                    fill={color}
-                    stroke="var(--color-bg-primary)"
-                    strokeWidth={2}
-                    style={{ 
-                      transition: 'r 0.2s ease',
-                      cursor: 'pointer'
-                    }}
-                  />
-                ))}
-              </g>
-            )
-          })}
-        </g>
-
-        {/* Tooltip layer */}
-        <g className="tooltip-layer">
-          {yKeys.map((key, index) => (
-            <g key={key}>
-              {data.map((d, i) => (
-                <circle
-                  key={`${key}-${i}`}
-                  cx={padding.left + scaleX(d[xKey])}
-                  cy={padding.top + scaleY(d[key])}
-                  r={16}
-                  fill="transparent"
-                  style={{ cursor: 'pointer' }}
-                  onMouseEnter={(e) => {
-                    const tooltip = document.getElementById(`tooltip-${key}-${i}`)
-                    if (tooltip) tooltip.style.opacity = '1'
-                  }}
-                  onMouseLeave={(e) => {
-                    const tooltip = document.getElementById(`tooltip-${key}-${i}`)
-                    if (tooltip) tooltip.style.opacity = '0'
-                  }}
-                />
-              ))}
-            </g>
-          ))}
-        </g>
-
-        {/* Tooltips */}
-        {yKeys.map((key, index) => (
-          <g key={key}>
-            {data.map((d, i) => (
-              <g 
-                key={`${key}-${i}`}
-                id={`tooltip-${key}-${i}`}
-                style={{ opacity: 0, transition: 'opacity 0.15s', pointerEvents: 'none' }}
-                transform={`translate(${padding.left + scaleX(d[xKey])}, ${padding.top + scaleY(d[key]) - 40})`}
-              >
-                <rect 
-                  x={-50} y={-30} width={100} height={32} 
-                  rx={6} fill="var(--color-bg-secondary)" 
-                  stroke="var(--color-border-primary)" strokeWidth="1"
-                  filter="drop-shadow(0 4px 12px rgba(0,0,0,0.3))"
-                />
-                <text x={0} y={-8} textAnchor="middle" fill="var(--color-text-primary)" fontSize="12" fontWeight="600">
-                  {formatY(d[key])}
-                </text>
-                <text x={0} y={8} textAnchor="middle" fill="var(--color-text-tertiary)" fontSize="10">
-                  {formatX(d[xKey])}
-                </text>
-              </g>
-            ))}
+        {data.map((item, index) => (
+          <g key={`point-${item.month}`}>
+            <circle
+              cx={xScale(index)}
+              cy={yScale(item.cumulative)}
+              r={hoverIndex === index ? 6 : 4}
+              fill="var(--color-brand-primary)"
+              stroke="var(--color-bg-primary)"
+              strokeWidth="2"
+            />
+            <circle
+              cx={xScale(index)}
+              cy={yScale(item.cumulative)}
+              r="14"
+              fill="transparent"
+              tabIndex="0"
+              role="img"
+              aria-label={`${item.label}: patrimônio acumulado ${formatValue(item.cumulative)}, aporte no mês ${formatValue(item.contribution)}`}
+              onMouseEnter={() => setHoverIndex(index)}
+              onMouseLeave={() => setHoverIndex(null)}
+              onFocus={() => setHoverIndex(index)}
+              onBlur={() => setHoverIndex(null)}
+            />
           </g>
         ))}
-      </svg>
-    </div>
-  )
-}
 
-// Bar Chart Component for Monthly Contributions
-export function BarChart({ 
-  data, 
-  xKey = 'month', 
-  yKey = 'value', 
-  color = 'var(--color-brand-primary)',
-  width = 600, 
-  height = 300,
-  padding = { top: 20, right: 20, bottom: 40, left: 60 },
-  formatX = (d) => d,
-  formatY = (d) => formatCurrency(d),
-  showValues = true,
-  comparisonData = null,
-  comparisonColor = 'var(--color-info)'
-}) {
-  if (!data.length) return null
-
-  const chartWidth = width - padding.left - padding.right
-  const chartHeight = height - padding.top - padding.bottom
-
-  const maxValue = Math.max(...data.map(d => d[yKey]), comparisonData ? Math.max(...comparisonData.map(d => d[yKey])) : 0)
-  const minValue = 0
-  const valueRange = maxValue - minValue || 1
-
-  const barCount = data.length
-  const barWidth = Math.min(40, (chartWidth / barCount) * 0.7)
-  const barSpacing = chartWidth / barCount
-
-  const scaleY = (y) => chartHeight - ((y - minValue) / valueRange) * chartHeight
-
-  return (
-    <div className="bar-chart" style={{ width, height, fontFamily: 'var(--font-sans)' }}>
-      <svg width={width} height={height} style={{ overflow: 'visible' }}>
-        {/* Grid lines */}
-        <g className="grid-lines" stroke="var(--color-border-primary)" strokeWidth="0.5" opacity="0.5">
-          {Array.from({ length: 5 }, (_, i) => {
-            const value = maxValue * (1 - i / 4)
-            return (
-              <line 
-                key={i}
-                x1={padding.left} 
-                y1={padding.top + scaleY(value)} 
-                x2={width - padding.right} 
-                y2={padding.top + scaleY(value)} 
-                strokeDasharray="4,4"
-              />
-            )
-          })}
-        </g>
-
-        {/* Y-axis labels */}
-        <g className="y-axis-labels" fontSize="11" fill="var(--color-text-tertiary)" textAnchor="end">
-          {Array.from({ length: 5 }, (_, i) => {
-            const value = maxValue * (1 - i / 4)
-            return (
-              <text 
-                key={i}
-                x={padding.left - 8} 
-                y={padding.top + scaleY(value) + 4}
-                dominantBaseline="middle"
-              >
-                {formatY(value)}
-              </text>
-            )
-          })}
-        </g>
-
-        {/* X-axis labels */}
-        <g className="x-axis-labels" fontSize="11" fill="var(--color-text-tertiary)" textAnchor="middle" dominantBaseline="hanging">
-          {data.map((d, i) => (
-            <text 
-              key={i}
-              x={padding.left + i * barSpacing + barSpacing / 2} 
-              y={height - padding.bottom + 8}
+        {data.map((item, index) => (
+          (index % labelStep === 0 || index === data.length - 1) && (
+            <text
+              key={`label-${item.month}`}
+              x={xScale(index)}
+              y={height - padding.bottom + 20}
+              textAnchor="middle"
+              className="investment-chart-axis"
             >
-              {formatX(d[xKey])}
+              {item.label}
             </text>
-          ))}
-        </g>
+          )
+        ))}
 
-        {/* Comparison bars (if provided) */}
-        {comparisonData && (
-          <g className="comparison-bars">
-            {comparisonData.map((d, i) => {
-              const barHeight = scaleY(d[yKey])
-              return (
-                <rect
-                  key={i}
-                  x={padding.left + i * barSpacing + barSpacing / 2 - barWidth / 2 + 4}
-                  y={padding.top + barHeight}
-                  width={barWidth * 0.5}
-                  height={chartHeight - barHeight}
-                  fill={comparisonColor}
-                  opacity={0.6}
-                  rx={2}
-                />
-              )
-            })}
-          </g>
-        )}
-
-        {/* Main bars */}
-        <g className="main-bars">
-          {data.map((d, i) => {
-            const barHeight = scaleY(d[yKey])
-            const x = padding.left + i * barSpacing + barSpacing / 2 - barWidth / 2
-            
-            return (
-              <g key={i} style={{ cursor: 'pointer' }}>
-                <rect
-                  x={x}
-                  y={padding.top + barHeight}
-                  width={barWidth}
-                  height={chartHeight - barHeight}
-                  fill={color}
-                  rx={4}
-                  style={{ 
-                    transition: 'fill 0.2s, transform 0.2s',
-                    filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.1))'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.target.style.fill = 'var(--color-brand-primary-hover)'
-                    e.target.style.transform = 'translateY(-2px)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.target.style.fill = color
-                    e.target.style.transform = 'translateY(0)'
-                  }}
-                />
-                {showValues && (
-                  <text
-                    x={x + barWidth / 2}
-                    y={padding.top + barHeight - 8}
-                    textAnchor="middle"
-                    fill="var(--color-text-primary)"
-                    fontSize="11"
-                    fontWeight="600"
-                    dominantBaseline="bottom"
-                  >
-                    {formatY(d[yKey])}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-        </g>
-
-        {/* Legend */}
-        {comparisonData && (
-          <g className="legend" transform={`translate(${width - padding.right - 120}, ${padding.top})`}>
-            <rect x={0} y={0} width={12} height={12} rx={2} fill={color} />
-            <text x={18} y={10} fill="var(--color-text-primary)" fontSize="11">Aportes</text>
-            <rect x={0} y={20} width={12} height={12} rx={2} fill={comparisonColor} opacity={0.6} />
-            <text x={18} y={30} fill="var(--color-text-primary)" fontSize="11">Rendimentos</text>
+        {active && (
+          <g transform={`translate(${tooltipX}, ${Math.max(activeY - 78, padding.top)})`} pointerEvents="none">
+            <rect
+              width={tooltipWidth}
+              height="64"
+              rx="8"
+              className="investment-chart-tooltip-bg"
+            />
+            <text x="12" y="20" className="investment-chart-tooltip-title">
+              {active.label}
+            </text>
+            <text x="12" y="39" className="investment-chart-tooltip-text">
+              Patrimônio: {formatValue(active.cumulative)}
+            </text>
+            <text x="12" y="55" className="investment-chart-tooltip-text">
+              Aporte no mês: {formatValue(active.contribution)}
+            </text>
           </g>
         )}
       </svg>
-    </div>
-  )
-}
 
-// Daily Yield Calculator Display
-export function DailyYieldDisplay({ 
-  dailyYield, 
-  monthlyYield, 
-  annualYield,
-  currency = 'BRL',
-  showDetails = true
-}) {
-  return (
-    <div className="daily-yield-display" style={{ 
-      background: 'linear-gradient(135deg, var(--color-brand-primary) 0%, var(--color-info) 100%)',
-      borderRadius: 'var(--radius-xl)',
-      padding: 'var(--space-6)',
-      color: 'white'
-    }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 'var(--space-6)', flexWrap: 'wrap' }}>
-        <div>
-          <p style={{ fontSize: 'var(--text-sm)', opacity: 0.8, marginBottom: 'var(--space-1)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Rendimento Diário Estimado
-          </p>
-          <p style={{ fontSize: 'var(--text-4xl)', fontWeight: '700', lineHeight: '1.1', marginBottom: 'var(--space-3)' }}>
-            {formatCurrency(dailyYield)}
-          </p>
-          {showDetails && (
-            <div style={{ display: 'flex', gap: 'var(--space-6)', flexWrap: 'wrap', fontSize: 'var(--text-sm)', opacity: 0.9 }}>
-              <div>
-                <span style={{ display: 'block', opacity: 0.7 }}>Mensal (proj.)</span>
-                <span style={{ fontWeight: 600 }}>{formatCurrency(monthlyYield)}</span>
-              </div>
-              <div>
-                <span style={{ display: 'block', opacity: 0.7 }}>Anual (proj.)</span>
-                <span style={{ fontWeight: 600 }}>{formatCurrency(annualYield)}</span>
-              </div>
-            </div>
-          )}
-        </div>
-        <div style={{ textAlign: 'right', opacity: 0.8 }}>
-          <p style={{ fontSize: 'var(--text-xs)', marginBottom: 'var(--space-1)' }}>Baseado na taxa cadastrada</p>
-          <p style={{ fontSize: 'var(--text-xs)' }}>Atualizado hoje</p>
-        </div>
+      <div className="investment-chart-legend">
+        <span>
+          <i style={{ background: 'var(--color-brand-primary)' }} aria-hidden="true" />
+          Patrimônio acumulado
+        </span>
+        <span>
+          <i
+            style={{ background: 'var(--color-info)', opacity: 0.55 }}
+            aria-hidden="true"
+          />
+          Aportes no mês
+        </span>
       </div>
     </div>
   )
 }
 
-// Portfolio Summary Cards
-export function PortfolioSummaryCards({ 
-  totalValue, 
-  totalInvested, 
-  totalReturns, 
-  totalReturnPct,
-  dailyYield,
-  currency = 'BRL'
+export function MonthlyContributionsChart({
+  data,
+  formatValue = formatCurrency,
+  ariaLabel = 'Aportes mensais no período selecionado'
 }) {
-  const IconComponents = {
-    Wallet,
-    ArrowDownCircle,
-    TrendingUp,
-    Percent,
-    Sun
-  }
+  const [hoverIndex, setHoverIndex] = useState(null)
 
-  const cards = [
-    { 
-      label: 'Patrimônio Atual', 
-      value: formatCurrency(totalValue), 
-      icon: Wallet,
-      color: 'var(--color-text-primary)'
-    },
-    { 
-      label: 'Total Aportado', 
-      value: formatCurrency(totalInvested), 
-      icon: ArrowDownCircle,
-      color: 'var(--color-info)'
-    },
-    { 
-      label: 'Rendimento Total', 
-      value: formatCurrency(totalReturns), 
-      icon: TrendingUp,
-      color: totalReturns >= 0 ? 'var(--color-success)' : 'var(--color-danger)'
-    },
-    { 
-      label: 'Rentabilidade', 
-      value: `${totalReturnPct >= 0 ? '+' : ''}${totalReturnPct.toFixed(2)}%`, 
-      icon: Percent,
-      color: totalReturnPct >= 0 ? 'var(--color-success)' : 'var(--color-danger)'
-    },
-    { 
-      label: 'Rendimento Diário', 
-      value: formatCurrency(dailyYield), 
-      icon: Sun,
-      color: 'var(--color-warning)'
-    }
-  ]
+  if (!data.length) return null
+
+  const width = 760
+  const height = 300
+  const padding = { top: 24, right: 18, bottom: 38, left: 74 }
+  const chartWidth = width - padding.left - padding.right
+  const chartHeight = height - padding.top - padding.bottom
+  const maxValue = Math.max(...data.map(item => item.value), 1)
+  const yMax = niceCeil(maxValue)
+  const barSpacing = chartWidth / data.length
+  const barWidth = Math.min(46, barSpacing * 0.58)
+  const labelStep = getLabelStep(data.length)
+  const showValueLabels = data.length <= 12
+
+  const yScale = (value) => padding.top + chartHeight - ((value / yMax) * chartHeight)
+  const baseline = padding.top + chartHeight
+
+  const active = hoverIndex === null ? null : data[hoverIndex]
+  const activeBarHeight = active ? chartHeight - yScale(active.value) : 0
+  const activeX = hoverIndex === null
+    ? 0
+    : padding.left + hoverIndex * barSpacing + barSpacing / 2
+  const tooltipWidth = 180
+  const tooltipX = clamp(
+    activeX - tooltipWidth / 2,
+    padding.left,
+    width - padding.right - tooltipWidth
+  )
 
   return (
-    <div className="portfolio-summary" style={{ 
-      display: 'grid', 
-      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', 
-      gap: 'var(--space-4)',
-      marginBottom: 'var(--space-8)'
-    }}>
-      {cards.map((card, index) => (
-        <div key={index} className="summary-card" style={{ 
-          background: 'var(--color-bg-tertiary)',
-          border: '1px solid var(--color-border-primary)',
-          borderRadius: 'var(--radius-xl)',
-          padding: 'var(--space-5)',
-          transition: 'border-color var(--transition-fast), box-shadow var(--transition-fast)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 'var(--space-3)' }}>
-            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', fontWeight: 500, margin: 0 }}>
-              {card.label}
-            </p>
-            <div style={{ 
-              width: '36px', 
-              height: '36px', 
-              borderRadius: 'var(--radius-lg)', 
-              background: card.color + '15', 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center',
-              color: card.color
-            }}>
-              <card.icon size={20} />
-            </div>
-          </div>
-          <p style={{ fontSize: 'var(--text-2xl)', fontWeight: '700', color: card.color, margin: 0, lineHeight: '1.2' }}>
-            {card.value}
-          </p>
-        </div>
-      ))}
+    <div className="investment-chart">
+      <svg
+        className="investment-chart-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={ariaLabel}
+      >
+        {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+          const value = yMax * fraction
+          const y = yScale(value)
+          return (
+            <g key={fraction}>
+              <line
+                x1={padding.left}
+                y1={y}
+                x2={width - padding.right}
+                y2={y}
+                className="investment-chart-grid"
+              />
+              <text
+                x={padding.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="investment-chart-axis"
+              >
+                {formatCompactCurrency(value)}
+              </text>
+            </g>
+          )
+        })}
+
+        {data.map((item, index) => {
+          const x = padding.left + index * barSpacing + barSpacing / 2
+          const barHeight = chartHeight - yScale(item.value)
+
+          return (
+            <g
+              key={item.month}
+              onMouseEnter={() => setHoverIndex(index)}
+              onMouseLeave={() => setHoverIndex(null)}
+              onFocus={() => setHoverIndex(index)}
+              onBlur={() => setHoverIndex(null)}
+              tabIndex="0"
+              role="img"
+              aria-label={`${item.label}: ${formatValue(item.value)} em aportes`}
+            >
+              <rect
+                x={x - barWidth / 2}
+                y={baseline}
+                width={barWidth}
+                height={chartHeight}
+                fill="transparent"
+              />
+              <rect
+                x={x - barWidth / 2}
+                y={yScale(item.value)}
+                width={barWidth}
+                height={Math.max(barHeight, item.value > 0 ? 3 : 0)}
+                rx={6}
+                className={hoverIndex === index ? 'investment-bar is-active' : 'investment-bar'}
+              />
+              {showValueLabels && item.value > 0 && (
+                <text
+                  x={x}
+                  y={yScale(item.value) - 8}
+                  textAnchor="middle"
+                  className="investment-chart-bar-value"
+                >
+                  {formatCompactCurrency(item.value)}
+                </text>
+              )}
+              {(index % labelStep === 0 || index === data.length - 1) && (
+                <text
+                  x={x}
+                  y={height - padding.bottom + 20}
+                  textAnchor="middle"
+                  className="investment-chart-axis"
+                >
+                  {item.label}
+                </text>
+              )}
+            </g>
+          )
+        })}
+
+        {active && (
+          <g
+            transform={`translate(${tooltipX}, ${Math.max(baseline - activeBarHeight - 64, padding.top)})`}
+            pointerEvents="none"
+          >
+            <rect
+              width={tooltipWidth}
+              height="52"
+              rx="8"
+              className="investment-chart-tooltip-bg"
+            />
+            <text x="12" y="20" className="investment-chart-tooltip-title">
+              {active.label}
+            </text>
+            <text x="12" y="40" className="investment-chart-tooltip-text">
+              Aportes: {formatValue(active.value)}
+            </text>
+          </g>
+        )}
+      </svg>
     </div>
   )
 }
-
-// Exports are already declared with 'export function' above

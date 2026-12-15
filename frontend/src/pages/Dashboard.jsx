@@ -1,23 +1,43 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
+import { CalendarDays } from 'lucide-react'
 import { dataService } from '../services/dataService'
 import { formatCurrency, getCurrentMonthYear } from '../utils/formatters'
 import StatCard from '../components/dashboard/StatCard'
 import RecurringBills from '../components/recurring-bills/RecurringBills'
 import BudgetProgress from '../components/dashboard/BudgetProgress'
 import ExpenseChart from '../components/dashboard/ExpenseChart'
+import { Button, useFeedback } from '../components/common'
+import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
 import '../App.css'
 
-function Dashboard() {
+const MESES = [
+  'Janeiro', 'Fevereiro', 'Março',
+  'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro',
+  'Outubro', 'Novembro', 'Dezembro'
+]
+
+function Dashboard({ onNavigate }) {
+  const { notify } = useFeedback()
   const [mesSelecionado, setMesSelecionado] = useState(getCurrentMonthYear())
   const [seletorAberto, setSeletorAberto] = useState(false)
   const [anoVisivel, setAnoVisivel] = useState(
     Number(mesSelecionado.split('-')[0])
   )
+  const [dataVersion, setDataVersion] = useState(0)
+  const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false)
 
   const seletorRef = useRef(null)
 
-  const transactions = dataService.transactions.getAll()
-  const budgets = dataService.budgets.getAll()
+  const snapshot = useMemo(() => ({
+    version: dataVersion,
+    transactions: dataService.transactions.getAll(),
+    budgets: dataService.budgets.getAll(),
+    categories: dataService.categories.getAll()
+  }), [dataVersion])
+  const { transactions, budgets, categories } = snapshot
+
+  const refreshData = () => setDataVersion(version => version + 1)
 
   const transactionsOfMonth = useMemo(() => {
     return transactions.filter((transaction) => {
@@ -80,8 +100,12 @@ function Dashboard() {
   }, [budgets, mesSelecionado])
 
   const budgetProgress = useMemo(() => {
-    return dataService.calculations.getBudgetProgress(budgetsOfMonth, monthlyExpenses)
-  }, [budgetsOfMonth, monthlyExpenses])
+    return dataService.calculations.getBudgetProgress(
+      budgetsOfMonth,
+      monthlyExpenses,
+      categories
+    )
+  }, [budgetsOfMonth, monthlyExpenses, categories])
 
   const totalBudgetLimit = budgetProgress.reduce((sum, b) => sum + b.limit, 0)
   const totalBudgetSpent = budgetProgress.reduce((sum, b) => sum + b.spent, 0)
@@ -124,13 +148,6 @@ function Dashboard() {
     }
   ]
 
-  const meses = [
-    'Janeiro', 'Fevereiro', 'Março',
-    'Abril', 'Maio', 'Junho',
-    'Julho', 'Agosto', 'Setembro',
-    'Outubro', 'Novembro', 'Dezembro'
-  ]
-
   useEffect(() => {
     if (!seletorAberto) return
 
@@ -150,141 +167,155 @@ function Dashboard() {
     }
   }, [seletorAberto])
 
+  const handleTransactionSaved = (savedTransaction) => {
+    refreshData()
+    if (savedTransaction?.date) {
+      setMesSelecionado(savedTransaction.date.slice(0, 7))
+    }
+    notify('Movimentação salva com sucesso.')
+  }
+
+  const mesAtual = MESES[Number(mesSelecionado.split('-')[1]) - 1]
+
   return (
-    <main className="main-content">
-      <div className="page-container">
+    <div className="page-container">
+      <header className="dashboard-header">
+        <div className="dashboard-header-content">
+          <h1 className="dashboard-header-title">Dashboard</h1>
+          <p className="dashboard-header-subtitle">Acompanhe sua saúde financeira</p>
+        </div>
+        <div className="dashboard-header-actions">
+          <Button variant="secondary" onClick={() => onNavigate?.('transactions')}>
+            Extrato
+          </Button>
+          <Button variant="primary" onClick={() => setIsTransactionModalOpen(true)}>
+            Nova movimentação
+          </Button>
+        </div>
+      </header>
 
-        <header className="dashboard-header">
-          <div className="dashboard-header-content">
-            <h1 className="dashboard-header-title">Dashboard</h1>
-            <p className="dashboard-header-subtitle">Acompanhe sua saúde financeira</p>
-          </div>
-          <div className="dashboard-header-actions">
-            <button className="btn btn-secondary btn-md">
-              Extrato
-            </button>
-            <button className="btn btn-primary btn-md">
-              Nova movimentação
-            </button>
-          </div>
-        </header>
+      <div className="dashboard-toolbar" aria-label="Filtro de período">
+        <span className="dashboard-toolbar-label">
+          <CalendarDays size={15} strokeWidth={2} aria-hidden="true" />
+          Período
+        </span>
 
-        <section className="dashboard-filters">
-          <div className="dashboard-filters-content">
-            <p className="dashboard-filters-label">{meses[Number(mesSelecionado.split('-')[1]) - 1]} de {mesSelecionado.split('-')[0]}</p>
-            <p className="dashboard-filters-description">Selecione o período para visualizar os dados</p>
-          </div>
+        <div className="month-selector month-selector-compact" ref={seletorRef}>
+          <button
+            className="month-selector-button"
+            onClick={() => {
+              if (!seletorAberto) {
+                setAnoVisivel(Number(mesSelecionado.split('-')[0]))
+              }
+              setSeletorAberto(!seletorAberto)
+            }}
+            aria-haspopup="true"
+            aria-expanded={seletorAberto}
+            aria-label={`Seletor de mês e ano. Período atual: ${mesAtual} de ${mesSelecionado.split('-')[0]}`}
+          >
+            <span>{mesAtual} de {mesSelecionado.split('-')[0]}</span>
+            <span className="month-chevron" aria-hidden="true"></span>
+          </button>
 
-          <div className="month-selector" ref={seletorRef} aria-expanded={seletorAberto}>
-            <button
-              className="month-selector-button"
-              onClick={() => {
-                if (!seletorAberto) {
-                  setAnoVisivel(Number(mesSelecionado.split('-')[0]))
-                }
-                setSeletorAberto(!seletorAberto)
-              }}
-              aria-haspopup="true"
-              aria-expanded={seletorAberto}
-              aria-label="Seletor de mês e ano"
-            >
-              <span>{meses[Number(mesSelecionado.split('-')[1]) - 1]} de {mesSelecionado.split('-')[0]}</span>
-              <span className="month-chevron" aria-hidden="true"></span>
-            </button>
+          {seletorAberto && (
+            <div className="month-dropdown" role="menu">
+              <div className="month-dropdown-header">
+                <button
+                  onClick={() => setAnoVisivel(anoVisivel - 1)}
+                  aria-label="Ano anterior"
+                >
+                  ‹
+                </button>
 
-            {seletorAberto && (
-              <div className="month-dropdown" role="menu">
-                <div className="month-dropdown-header">
-                  <button
-                    onClick={() => setAnoVisivel(anoVisivel - 1)}
-                    aria-label="Ano anterior"
-                  >
-                    ‹
-                  </button>
+                <h3 key={anoVisivel} className="year-animation">
+                  {anoVisivel}
+                </h3>
 
-                  <h3 key={anoVisivel} className="year-animation">
-                    {anoVisivel}
-                  </h3>
-
-                  <button
-                    onClick={() => setAnoVisivel(anoVisivel + 1)}
-                    aria-label="Próximo ano"
-                  >
-                    ›
-                  </button>
-                </div>
-
-                <div className="months-grid" role="listbox" aria-label="Meses">
-                  {meses.map((mes, index) => (
-                    <button
-                      key={mes}
-                      role="option"
-                      aria-selected={Number(mesSelecionado.split('-')[1]) === index + 1 && Number(mesSelecionado.split('-')[0]) === anoVisivel}
-                      className={
-                        Number(mesSelecionado.split('-')[1]) === index + 1 &&
-                        Number(mesSelecionado.split('-')[0]) === anoVisivel
-                          ? 'selected'
-                          : ''
-                      }
-                      onClick={() => {
-                        const ano = anoVisivel
-                        const numerosMes = String(index + 1).padStart(2, '0')
-                        setMesSelecionado(`${ano}-${numerosMes}`)
-                        setSeletorAberto(false)
-                      }}
-                    >
-                      {mes.substring(0, 3)}
-                    </button>
-                  ))}
-                </div>
+                <button
+                  onClick={() => setAnoVisivel(anoVisivel + 1)}
+                  aria-label="Próximo ano"
+                >
+                  ›
+                </button>
               </div>
-            )}
-          </div>
-        </section>
 
-        <section className="cards-container" aria-label="Indicadores financeiros">
-          {stats.map((stat) => (
-            <StatCard
-              key={stat.id}
-              title={stat.title}
-              value={stat.value}
-              type={stat.type}
-            />
-          ))}
-        </section>
-
-        <section className="section" aria-labelledby="budget-title">
-          <div className="section-header">
-            <h2 id="budget-title" className="section-title">Resumo do orçamento</h2>
-          </div>
-          <BudgetProgress
-            budgets={budgetProgress}
-            totalLimit={totalBudgetLimit}
-            totalSpent={totalBudgetSpent}
-            currencyFormatter={formatCurrency}
-          />
-        </section>
-
-        <section className="section" aria-labelledby="expenses-title">
-          <div className="section-header">
-            <h2 id="expenses-title" className="section-title">Distribuição de despesas</h2>
-          </div>
-          <ExpenseChart
-            expenses={monthlyExpenses}
-            categories={dataService.categories.getAll()}
-            currencyFormatter={formatCurrency}
-          />
-        </section>
-
-        <section className="section" aria-labelledby="bills-title">
-          <RecurringBills
-            bills={upcomingBills}
-            currencyFormatter={formatCurrency}
-          />
-        </section>
-
+              <div className="months-grid" role="listbox" aria-label="Meses">
+                {MESES.map((mes, index) => (
+                  <button
+                    key={mes}
+                    role="option"
+                    aria-selected={Number(mesSelecionado.split('-')[1]) === index + 1 && Number(mesSelecionado.split('-')[0]) === anoVisivel}
+                    className={
+                      Number(mesSelecionado.split('-')[1]) === index + 1 &&
+                      Number(mesSelecionado.split('-')[0]) === anoVisivel
+                        ? 'selected'
+                        : ''
+                    }
+                    onClick={() => {
+                      const ano = anoVisivel
+                      const numerosMes = String(index + 1).padStart(2, '0')
+                      setMesSelecionado(`${ano}-${numerosMes}`)
+                      setSeletorAberto(false)
+                    }}
+                  >
+                    {mes.substring(0, 3)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-    </main>
+
+      <section className="cards-container" aria-label="Indicadores financeiros">
+        {stats.map((stat) => (
+          <StatCard
+            key={stat.id}
+            title={stat.title}
+            value={stat.value}
+            type={stat.type}
+          />
+        ))}
+      </section>
+
+      <section className="section" aria-labelledby="budget-title">
+        <div className="section-header">
+          <h2 id="budget-title" className="section-title">Resumo do orçamento</h2>
+        </div>
+        <BudgetProgress
+          budgets={budgetProgress}
+          totalLimit={totalBudgetLimit}
+          totalSpent={totalBudgetSpent}
+          currencyFormatter={formatCurrency}
+        />
+      </section>
+
+      <section className="section" aria-labelledby="expenses-title">
+        <div className="section-header">
+          <h2 id="expenses-title" className="section-title">Distribuição de despesas</h2>
+        </div>
+        <ExpenseChart
+          expenses={monthlyExpenses}
+          categories={categories}
+          currencyFormatter={formatCurrency}
+        />
+      </section>
+
+      <section className="section" aria-labelledby="bills-title">
+        <RecurringBills
+          bills={upcomingBills}
+          currencyFormatter={formatCurrency}
+          onManage={() => onNavigate?.('recurring-bills')}
+        />
+      </section>
+
+      <TransactionFormModal
+        key={isTransactionModalOpen ? 'open' : 'closed'}
+        isOpen={isTransactionModalOpen}
+        onClose={() => setIsTransactionModalOpen(false)}
+        onSaved={handleTransactionSaved}
+      />
+    </div>
   )
 }
 

@@ -4,21 +4,15 @@ import { dataService } from '../services/dataService'
 import { formatCurrency, formatDate, getCurrentMonthYear, formatMonthYear } from '../utils/formatters'
 import {
   Button,
-  Input,
-  Textarea,
-  Select,
-  Modal,
   Card,
-  TypeBadge
+  TypeBadge,
+  useFeedback
 } from '../components/common'
+import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
 import '../App.css'
 
-function getTodayString() {
-  const today = new Date()
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-}
-
 function Transactions() {
+  const { confirm } = useFeedback()
   const [transactions, setTransactions] = useState([])
   const [categories, setCategories] = useState([])
   const [monthYear, setMonthYear] = useState(getCurrentMonthYear())
@@ -29,15 +23,6 @@ function Transactions() {
   const [sortOrder, setSortOrder] = useState('desc')
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState(null)
-  const [formData, setFormData] = useState({
-    description: '',
-    amount: '',
-    type: 'expense',
-    categoryId: '',
-    date: getTodayString(),
-    notes: ''
-  })
-  const [errors, setErrors] = useState({})
 
   useEffect(() => {
     loadData()
@@ -113,81 +98,25 @@ function Transactions() {
   }
 
   const handleOpenModal = (transaction = null) => {
-    if (transaction) {
-      setEditingTransaction(transaction)
-      setFormData({
-        description: transaction.description,
-        amount: String(transaction.amount),
-        type: transaction.type,
-        categoryId: transaction.categoryId || '',
-        date: transaction.date,
-        notes: transaction.notes || ''
-      })
-    } else {
-      setEditingTransaction(null)
-      setFormData({
-        description: '',
-        amount: '',
-        type: 'expense',
-        categoryId: '',
-        date: getTodayString(),
-        notes: ''
-      })
-    }
-    setErrors({})
+    setEditingTransaction(transaction)
     setIsModalOpen(true)
   }
 
   const handleCloseModal = () => {
     setIsModalOpen(false)
     setEditingTransaction(null)
-    setFormData({
-      description: '',
-      amount: '',
-      type: 'expense',
-      categoryId: '',
-      date: getTodayString(),
-      notes: ''
+  }
+
+  const handleDelete = async (id) => {
+    const confirmed = await confirm({
+      title: 'Excluir movimentação?',
+      message: 'Esta movimentação será removida permanentemente do seu histórico.',
+      warning: 'Os indicadores e relatórios do período serão recalculados.',
+      confirmText: 'Excluir movimentação',
+      variant: 'danger'
     })
-    setErrors({})
-  }
 
-  const validateForm = () => {
-    const newErrors = {}
-    if (!formData.description.trim()) newErrors.description = 'Informe a descrição'
-    if (!formData.amount || Number(formData.amount) <= 0) newErrors.amount = 'Informe um valor válido'
-    if (!formData.type) newErrors.type = 'Selecione o tipo'
-    if (!formData.categoryId) newErrors.categoryId = 'Selecione uma categoria'
-    if (!formData.date) newErrors.date = 'Informe a data'
-    setErrors(newErrors)
-    return Object.keys(newErrors).length === 0
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    if (!validateForm()) return
-
-    const transactionData = {
-      description: formData.description.trim(),
-      amount: Number(formData.amount),
-      type: formData.type,
-      categoryId: formData.categoryId,
-      date: formData.date,
-      notes: formData.notes.trim()
-    }
-
-    if (editingTransaction) {
-      dataService.transactions.update(editingTransaction.id, transactionData)
-    } else {
-      dataService.transactions.create(transactionData)
-    }
-
-    loadData()
-    handleCloseModal()
-  }
-
-  const handleDelete = (id) => {
-    if (window.confirm('Tem certeza que deseja excluir esta movimentação?')) {
+    if (confirmed) {
       dataService.transactions.delete(id)
       loadData()
     }
@@ -394,10 +323,20 @@ function Transactions() {
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                          <Button variant="ghost" size="sm" onClick={() => handleOpenModal(transaction)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleOpenModal(transaction)}
+                            aria-label={`Editar movimentação ${transaction.description}`}
+                          >
                             Editar
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleDelete(transaction.id)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDelete(transaction.id)}
+                            aria-label={`Excluir movimentação ${transaction.description}`}
+                          >
                             Excluir
                           </Button>
                         </div>
@@ -411,88 +350,13 @@ function Transactions() {
         )}
       </section>
 
-      <Modal
+      <TransactionFormModal
+        key={`${isModalOpen ? 'open' : 'closed'}-${editingTransaction?.id || 'new'}`}
         isOpen={isModalOpen}
         onClose={handleCloseModal}
-        title={editingTransaction ? 'Editar movimentação' : 'Nova movimentação'}
-        size="md"
-      >
-        <form onSubmit={handleSubmit} noValidate>
-          <Input
-            name="description"
-            label="Descrição"
-            value={formData.description}
-            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-            error={errors.description}
-            placeholder="Ex: Salário, Supermercado, Investimento"
-            required
-          />
-          <div className="form-grid-2">
-            <Input
-              name="amount"
-              label="Valor"
-              type="number"
-              step="0.01"
-              min="0.01"
-              value={formData.amount}
-              onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-              error={errors.amount}
-              placeholder="Ex: 1500.00"
-              required
-            />
-            <Input
-              name="date"
-              label="Data"
-              type="date"
-              value={formData.date}
-              onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-              error={errors.date}
-              required
-            />
-          </div>
-          <Select
-            name="type"
-            label="Tipo"
-            value={formData.type}
-            onChange={(e) => setFormData({ ...formData, type: e.target.value, categoryId: '' })}
-            error={errors.type}
-            options={[
-              { value: 'income', label: 'Receita' },
-              { value: 'expense', label: 'Despesa' },
-              { value: 'investment', label: 'Investimento' }
-            ]}
-            required
-          />
-          <Select
-            name="categoryId"
-            label="Categoria"
-            value={formData.categoryId}
-            onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
-            error={errors.categoryId}
-            options={categories
-              .filter(c => c.type === formData.type)
-              .map(c => ({ value: c.id, label: c.name }))}
-            placeholder="Selecione uma categoria"
-            required
-          />
-          <Textarea
-            name="notes"
-            label="Observações (opcional)"
-            value={formData.notes}
-            onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-            placeholder="Detalhes adicionais..."
-            rows={3}
-          />
-          <div className="card-footer">
-            <Button variant="secondary" type="button" onClick={handleCloseModal}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              {editingTransaction ? 'Salvar alterações' : 'Salvar movimentação'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        transaction={editingTransaction}
+        onSaved={loadData}
+      />
     </div>
   )
 }

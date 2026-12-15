@@ -6,11 +6,13 @@ import {
   Select,
   Modal,
   Card,
-  CardContent
+  CardContent,
+  useFeedback
 } from '../../components/common'
 import '../../App.css'
 
 function Settings() {
+  const { confirm, notify } = useFeedback()
   const [monthlyLimit, setMonthlyLimit] = useState(2000)
   const [currency, setCurrency] = useState('BRL')
   const [theme, setTheme] = useState('dark')
@@ -49,7 +51,7 @@ function Settings() {
       notifications
     }
     localStorage.setItem('monevo_settings', JSON.stringify(settings))
-    alert('Configurações salvas com sucesso!')
+    notify('Configurações salvas com sucesso.')
   }
 
   const handleExportData = () => {
@@ -101,29 +103,39 @@ function Settings() {
           localStorage.setItem('monevo_settings', JSON.stringify(data.settings))
           loadSettings()
         }
-        alert('Dados importados com sucesso! A página será recarregada.')
-        window.location.reload()
+        notify('Dados importados com sucesso. A página será recarregada.')
+        window.setTimeout(() => window.location.reload(), 900)
       } catch {
-        alert('Erro ao importar dados: arquivo inválido.')
+        notify('Erro ao importar dados: arquivo inválido.', { tone: 'error' })
       }
     }
     reader.readAsText(file)
     event.target.value = ''
   }
 
-  const handleResetData = () => {
-    if (window.confirm('ATENÇÃO: Isso apagará TODOS os seus dados (movimentações, orçamentos, metas, investimentos, categorias e contas recorrentes). Esta ação não pode ser desfeita. Tem certeza?')) {
-      if (window.confirm('Confirma a exclusão definitiva de todos os dados?')) {
-        localStorage.removeItem('monevo_transactions')
-        localStorage.removeItem('monevo_budgets')
-        localStorage.removeItem('monevo_goals')
-        localStorage.removeItem('monevo_investments')
-        localStorage.removeItem('monevo_categories')
-        localStorage.removeItem('monevo_recurring_bills')
-        alert('Todos os dados foram apagados. A página será recarregada com os dados padrão.')
-        window.location.reload()
-      }
-    }
+  const handleResetData = async () => {
+    const confirmed = await confirm({
+      title: 'Apagar todos os dados?',
+      message: 'Isso apagará TODOS os seus dados: movimentações, orçamentos, metas, investimentos, categorias e contas recorrentes.',
+      warning: 'Esta ação é irreversível. Faça um backup antes de continuar. A página será recarregada com os dados padrão.',
+      confirmText: 'Apagar todos os dados',
+      cancelText: 'Cancelar',
+      variant: 'danger'
+    })
+
+    if (!confirmed) return
+
+    localStorage.removeItem('monevo_transactions')
+    localStorage.removeItem('monevo_budgets')
+    localStorage.removeItem('monevo_goals')
+    localStorage.removeItem('monevo_investments')
+    localStorage.removeItem('monevo_categories')
+    localStorage.removeItem('monevo_recurring_bills')
+    notify('Todos os dados foram apagados. A página será recarregada com os dados padrão.', {
+      tone: 'info',
+      duration: 5000
+    })
+    window.setTimeout(() => window.location.reload(), 900)
   }
 
   return (

@@ -10,7 +10,8 @@ import {
   Card,
   CardContent,
   Badge,
-  StatusBadge
+  StatusBadge,
+  useFeedback
 } from '../../components/common'
 import '../../App.css'
 
@@ -57,6 +58,7 @@ function createEmptyForm() {
 }
 
 function RecurringBillsPage() {
+  const { confirm, notify } = useFeedback()
   const [bills, setBills] = useState([])
   const [nextOccurrences, setNextOccurrences] = useState({})
   const [upcomingOccurrences, setUpcomingOccurrences] = useState([])
@@ -164,33 +166,54 @@ function RecurringBillsPage() {
       startDate: formData.startDate,
       dueDate: formData.startDate,
       endDate: formData.endDate || null,
-      frequency: formData.frequency,
-      status: editingBill?.status || 'pending'
+      frequency: formData.frequency
     }
 
     if (editingBill) {
       dataService.recurringBills.update(editingBill.id, billData)
+      notify('Conta recorrente atualizada. As ocorrências futuras já refletem a nova configuração.')
     } else {
       dataService.recurringBills.create(billData)
+      notify('Conta recorrente cadastrada com sucesso.')
     }
 
     loadData()
     handleCloseModal()
   }
 
-  const handleDelete = (id) => {
-    if (window.confirm('Tem certeza que deseja excluir esta conta recorrente?')) {
+  const handleDelete = async (id) => {
+    const bill = bills.find(item => item.id === id)
+    const paidCount = bill?.paidOccurrences?.length || 0
+
+    const confirmed = await confirm({
+      title: 'Excluir conta recorrente?',
+      message: `As próximas ocorrências de "${bill?.description || 'conta selecionada'}" deixarão de ser geradas.`,
+      warning: paidCount > 0
+        ? `O histórico de ${paidCount} pagamento${paidCount !== 1 ? 's' : ''} desta conta também será removido, pois ele pertence ao cadastro da conta. As movimentações já lançadas não serão alteradas.`
+        : 'Esta ação não afeta suas movimentações já lançadas.',
+      confirmText: 'Excluir conta',
+      variant: 'danger'
+    })
+
+    if (confirmed) {
       dataService.recurringBills.delete(id)
+      notify('Conta recorrente excluída. As próximas ocorrências não serão mais geradas.', {
+        tone: 'info'
+      })
       loadData()
     }
   }
 
   const handleToggleOccurrence = (occurrence) => {
+    const willBePaid = occurrence.status !== 'paid'
     dataService.recurringBills.toggleOccurrencePaid(
       occurrence.billId,
       occurrence.dueDate,
-      occurrence.status !== 'paid'
+      willBePaid
     )
+    notify(willBePaid ? 'Pagamento registrado.' : 'Pagamento desmarcado.', {
+      tone: willBePaid ? 'success' : 'info'
+    })
     loadData()
   }
 

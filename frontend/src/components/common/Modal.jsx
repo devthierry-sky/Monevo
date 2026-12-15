@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useId, useRef } from 'react'
+import { AlertTriangle, Info, X } from 'lucide-react'
 import { IconButton } from './Button'
 
 export function Modal({
@@ -9,11 +9,16 @@ export function Modal({
   children,
   size = 'md',
   showCloseButton = true,
-  closeOnOverlayClick = true
+  closeOnOverlayClick = true,
+  role = 'dialog',
+  ariaDescribedBy,
+  initialFocusRef,
+  className = ''
 }) {
   const modalRef = useRef(null)
   const previousActiveElement = useRef(null)
   const onCloseRef = useRef(onClose)
+  const titleId = useId()
 
   // Keep the callback fresh without re-running the open/close effect on every
   // parent render. Re-running it used to steal focus from the active input.
@@ -26,7 +31,8 @@ export function Modal({
 
     previousActiveElement.current = document.activeElement
     document.body.style.overflow = 'hidden'
-    modalRef.current?.focus()
+    const focusTarget = initialFocusRef?.current || modalRef.current
+    focusTarget?.focus()
 
     const trapFocus = (event) => {
       const focusableElements = modalRef.current?.querySelectorAll(
@@ -61,7 +67,7 @@ export function Modal({
       document.body.style.overflow = ''
       previousActiveElement.current?.focus()
     }
-  }, [isOpen])
+  }, [isOpen, initialFocusRef])
 
   if (!isOpen) return null
 
@@ -69,18 +75,20 @@ export function Modal({
     <div
       className="modal-overlay"
       onClick={closeOnOverlayClick ? onClose : undefined}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={title ? 'modal-title' : undefined}
+      role="presentation"
     >
       <div
         ref={modalRef}
-        className={`modal modal-${size}`}
+        className={`modal modal-${size} ${className}`.trim()}
         onClick={e => e.stopPropagation()}
+        role={role}
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-describedby={ariaDescribedBy}
         tabIndex="-1"
       >
         <div className="modal-header">
-          <h2 id="modal-title" className="modal-title">{title}</h2>
+          <h2 id={titleId} className="modal-title">{title}</h2>
           {showCloseButton && (
             <IconButton
               variant="ghost"
@@ -106,12 +114,22 @@ export function ConfirmDialog({
   onConfirm,
   title,
   message,
+  warning,
   confirmText = 'Confirmar',
   cancelText = 'Cancelar',
   variant = 'danger',
-  loading = false
+  loading = false,
+  icon,
+  showCancel = true,
+  role = 'alertdialog'
 }) {
-  if (!isOpen) return null
+  const cancelRef = useRef(null)
+  const confirmRef = useRef(null)
+  const descriptionId = useId()
+  const Icon = icon || (variant === 'danger' ? AlertTriangle : Info)
+  const buttonVariant = ['danger', 'primary', 'success'].includes(variant)
+    ? variant
+    : 'primary'
 
   return (
     <Modal
@@ -121,25 +139,40 @@ export function ConfirmDialog({
       size="sm"
       showCloseButton={false}
       closeOnOverlayClick={!loading}
+      role={role}
+      ariaDescribedBy={descriptionId}
+      initialFocusRef={showCancel ? cancelRef : confirmRef}
+      className="confirm-dialog"
     >
-      <p className="confirm-message">{message}</p>
+      <div className="confirm-body">
+        <span className={`confirm-icon confirm-icon-${variant}`} aria-hidden="true">
+          <Icon size={22} strokeWidth={2} />
+        </span>
+        <div className="confirm-copy">
+          <p id={descriptionId} className="confirm-message">{message}</p>
+          {warning && <p className="confirm-warning">{warning}</p>}
+        </div>
+      </div>
       <div className="confirm-actions">
+        {showCancel && (
+          <button
+            ref={cancelRef}
+            type="button"
+            className="btn btn-secondary"
+            onClick={onClose}
+            disabled={loading}
+          >
+            {cancelText}
+          </button>
+        )}
         <button
-          className="btn btn-secondary"
-          onClick={onClose}
+          ref={confirmRef}
+          type="button"
+          className={`btn btn-${buttonVariant}`}
+          onClick={onConfirm}
           disabled={loading}
         >
-          {cancelText}
-        </button>
-        <button
-          className={`btn btn-${variant}`}
-          onClick={() => {
-            onConfirm()
-            onClose()
-          }}
-          disabled={loading}
-        >
-          {confirmText}
+          {loading ? 'Processando...' : confirmText}
         </button>
       </div>
     </Modal>

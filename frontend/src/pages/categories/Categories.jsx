@@ -9,7 +9,8 @@ import {
   CardContent,
   Badge,
   TypeBadge,
-  Tooltip
+  Tooltip,
+  useFeedback
 } from '../../components/common'
 import { 
   DollarSign, 
@@ -97,6 +98,10 @@ const TYPE_LABELS = {
   investment: 'Investimentos'
 }
 
+const DEFAULT_CATEGORY_IDS = new Set(
+  Array.from({ length: 17 }, (_, index) => `cat-${index + 1}`)
+)
+
 const DEFAULT_ICONS = [
   { name: 'DollarSign', component: DollarSign, label: 'Dinheiro' },
   { name: 'Monitor', component: Monitor, label: 'Freelance' },
@@ -118,15 +123,18 @@ const DEFAULT_ICONS = [
 ]
 
 function Categories() {
+  const { confirm, notify } = useFeedback()
   const [categories, setCategories] = useState([])
   const [transactions, setTransactions] = useState([])
+  const [budgets, setBudgets] = useState([])
+  const [goals, setGoals] = useState([])
+  const [recurringBills, setRecurringBills] = useState([])
   const [activeTab, setActiveTab] = useState('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState(null)
   const [formData, setFormData] = useState({
     name: '',
     type: 'expense',
-    color: '#f85149',
     icon: 'CreditCard'
   })
   const [errors, setErrors] = useState({})
@@ -138,20 +146,38 @@ function Categories() {
   const loadData = () => {
     setCategories(dataService.categories.getAll())
     setTransactions(dataService.transactions.getAll())
+    setBudgets(dataService.budgets.getAll())
+    setGoals(dataService.goals.getAll())
+    setRecurringBills(dataService.recurringBills.getAll())
   }
 
   const categoriesWithUsage = useMemo(() => {
     return categories.map(cat => {
       const linkedTransactions = transactions.filter(t => t.categoryId === cat.id)
+      const linkedBudgets = budgets.filter(b => b.categoryId === cat.id)
+      const linkedGoals = goals.filter(g => g.categoryId === cat.id)
+      const linkedBills = recurringBills.filter(b => b.categoryId === cat.id)
       const totalAmount = linkedTransactions.reduce((sum, t) => sum + t.amount, 0)
+      const referenceCount =
+        linkedTransactions.length +
+        linkedBudgets.length +
+        linkedGoals.length +
+        linkedBills.length
+      const isDefault = DEFAULT_CATEGORY_IDS.has(cat.id)
+
       return {
         ...cat,
         transactionCount: linkedTransactions.length,
+        budgetCount: linkedBudgets.length,
+        goalCount: linkedGoals.length,
+        recurringBillCount: linkedBills.length,
+        referenceCount,
         totalAmount,
-        canDelete: linkedTransactions.length === 0
+        isDefault,
+        canDelete: !isDefault && referenceCount === 0
       }
     })
-  }, [categories, transactions])
+  }, [categories, transactions, budgets, goals, recurringBills])
 
   const filteredCategories = useMemo(() => {
     if (activeTab === 'all') return categoriesWithUsage
@@ -168,7 +194,6 @@ function Categories() {
       setFormData({
         name: category.name,
         type: category.type,
-        color: category.color,
         icon: normalizedIcon
       })
     } else {
@@ -176,7 +201,6 @@ function Categories() {
       setFormData({
         name: '',
         type: 'expense',
-        color: TYPE_COLORS.expense,
         icon: DEFAULT_ICONS[0].name
       })
     }
@@ -190,7 +214,6 @@ function Categories() {
     setFormData({
       name: '',
       type: 'expense',
-      color: '#f85149',
       icon: DEFAULT_ICONS[0].name
     })
     setErrors({})
@@ -198,7 +221,15 @@ function Categories() {
 
   const validateForm = () => {
     const newErrors = {}
+    const normalizedName = formData.name.trim().toLowerCase()
+    const duplicate = categories.some(category =>
+      category.id !== editingCategory?.id &&
+      category.type === formData.type &&
+      category.name.trim().toLowerCase() === normalizedName
+    )
+
     if (!formData.name.trim()) newErrors.name = 'Informe o nome da categoria'
+    if (duplicate) newErrors.name = 'Já existe uma categoria com este nome neste tipo'
     if (!formData.type) newErrors.type = 'Selecione o tipo'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
@@ -211,33 +242,89 @@ function Categories() {
     const categoryData = {
       name: formData.name.trim(),
       type: formData.type,
-      color: formData.color,
+      color: TYPE_COLORS[formData.type],
       icon: formData.icon
     }
 
     if (editingCategory) {
       dataService.categories.update(editingCategory.id, categoryData)
+      notify('Categoria atualizada com sucesso.')
     } else {
       dataService.categories.create(categoryData)
+      notify('Categoria criada com sucesso.')
     }
 
     loadData()
     handleCloseModal()
   }
 
-  const handleDelete = (id) => {
+  const getUsageSummary = (category) => {
+    const parts = []
+    if (category.transactionCount > 0) {
+      parts.push(`${category.transactionCount} movimenta${category.transactionCount !== 1 ? 'ções' : 'ção'}`)
+    }
+    if (category.budgetCount > 0) {
+      parts.push(`${category.budgetCount} orçamento${category.budgetCount !== 1 ? 's' : ''}`)
+    }
+    if (category.goalCount > 0) {
+      parts.push(`${category.goalCount} meta${category.goalCount !== 1 ? 's' : ''}`)
+    }
+    if (category.recurringBillCount > 0) {
+      parts.push(`${category.recurringBillCount} conta${category.recurringBillCount !== 1 ? 's' : ''} recorrente${category.recurringBillCount !== 1 ? 's' : ''}`)
+    }
+    return parts.join(' · ')
+  }
+
+  const handleDelete = async (id) => {
     const category = categoriesWithUsage.find(c => c.id === id)
-    if (!category.canDelete) {
-      alert('Não é possível excluir esta categoria pois ela possui movimentações vinculadas.')
+    if (!category) return
+
+    if (category.isDefault) {
+      await confirm({
+        title: 'Categoria padrão',
+        message: `"${category.name}" é uma categoria padrão do Monevo e não pode ser excluída.`,
+        warning: 'Você ainda pode editar o nome, a cor e o ícone. O tipo permanece bloqueado para manter a consistência dos dados.',
+        showCancel: false,
+        confirmText: 'Entendi',
+        variant: 'primary'
+      })
       return
     }
-    if (window.confirm('Tem certeza que deseja excluir esta categoria?')) {
+
+    if (category.referenceCount > 0) {
+      await confirm({
+        title: 'Categoria em uso',
+        message: `"${category.name}" não pode ser excluída porque ainda possui vínculos.`,
+        warning: `Vínculos encontrados: ${getUsageSummary(category)}. Substitua ou remova esses vínculos antes de excluir a categoria.`,
+        showCancel: false,
+        confirmText: 'Entendi',
+        variant: 'primary'
+      })
+      return
+    }
+
+    const confirmed = await confirm({
+      title: 'Excluir categoria?',
+      message: `A categoria "${category.name}" será removida permanentemente.`,
+      warning: 'Esta ação não pode ser desfeita.',
+      confirmText: 'Excluir categoria',
+      variant: 'danger'
+    })
+
+    if (confirmed) {
       dataService.categories.delete(id)
+      notify('Categoria excluída com sucesso.')
       loadData()
     }
   }
 
+  const typeLocked = Boolean(
+    editingCategory && (editingCategory.isDefault || editingCategory.referenceCount > 0)
+  )
+
   const handleTypeChange = (type) => {
+    if (typeLocked) return
+
     const defaultIcon = DEFAULT_ICONS.find(i => 
       (type === 'income' && ['DollarSign', 'Monitor', 'TrendingUp', 'Wallet'].includes(i.name)) ||
       (type === 'expense' && ['Home', 'Utensils', 'Bus', 'HeartPulse', 'BookOpen', 'Gamepad2', 'ShoppingBag', 'CreditCard'].includes(i.name)) ||
@@ -246,17 +333,12 @@ function Categories() {
     setFormData(prev => ({
       ...prev,
       type,
-      color: TYPE_COLORS[type],
       icon: defaultIcon?.name || DEFAULT_ICONS[0].name
     }))
   }
 
   const handleIconSelect = (icon) => {
     setFormData(prev => ({ ...prev, icon }))
-  }
-
-  const handleColorChange = (color) => {
-    setFormData(prev => ({ ...prev, color }))
   }
 
   return (
@@ -273,7 +355,7 @@ function Categories() {
         </div>
       </header>
 
-      <div className="tabs" role="tablist" aria-label="Filtrar por tipo">
+      <div className="tabs" role="tablist" aria-label="Filtrar por tipo" style={{ marginBottom: '24px' }}>
         <button
           role="tab"
           aria-selected={activeTab === 'all'}
@@ -339,18 +421,21 @@ function Categories() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      background: category.color + '20',
+                      background: TYPE_COLORS[category.type] + '20',
                       borderRadius: '8px',
-                      color: category.color
+                      color: TYPE_COLORS[category.type]
                     }}>
-                      {getIconComponent(category.icon, category.color)}
+                      {getIconComponent(category.icon, TYPE_COLORS[category.type])}
                     </span>
                     <span>{category.name}</span>
                   </span>
                 </h3>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <TypeBadge type={category.type} />
-                  {!category.canDelete && (
+                  {category.isDefault && (
+                    <Badge variant="default" size="sm">Padrão</Badge>
+                  )}
+                  {category.referenceCount > 0 && (
                     <Badge variant="warning" size="sm">Em uso</Badge>
                   )}
                 </div>
@@ -362,31 +447,33 @@ function Categories() {
                       width: '20px',
                       height: '20px',
                       borderRadius: '4px',
-                      background: category.color,
+                      background: TYPE_COLORS[category.type],
                       border: '2px solid var(--color-border-primary)'
                     }}></span>
-                    <span style={{ color: 'var(--color-text-secondary)', fontSize: '13px' }}>Cor: {category.color}</span>
+                    <span style={{ color: 'var(--color-text-secondary)', fontSize: '13px' }}>Tipo: {TYPE_LABELS[category.type]}</span>
                   </div>
-                  <span style={{ color: 'var(--color-text-secondary)', fontSize: '13px' }}>
-                    {category.transactionCount} movimentação{category.transactionCount !== 1 ? 'ões' : ''}
-                  </span>
                 </div>
+
+                {category.referenceCount > 0 && (
+                  <p className="category-usage-summary">
+                    Vínculos: {getUsageSummary(category)}
+                  </p>
+                )}
 
                 {category.transactionCount > 0 && (
                   <div style={{ marginBottom: '12px' }}>
                     <p style={{ color: 'var(--color-text-secondary)', fontSize: '13px', marginBottom: '4px' }}>Total movimentado</p>
-                    <p style={{ fontSize: '18px', fontWeight: '600', color: category.color }}>
+                    <p style={{ fontSize: '18px', fontWeight: '600', color: TYPE_COLORS[category.type] }}>
                       {formatCurrency(category.totalAmount)}
                     </p>
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => handleOpenModal(category)}
-                    disabled={!category.canDelete}
                   >
                     Editar
                   </Button>
@@ -394,15 +481,10 @@ function Categories() {
                     variant="ghost"
                     size="sm"
                     onClick={() => handleDelete(category.id)}
-                    disabled={!category.canDelete}
+                    aria-label={`Excluir categoria ${category.name}`}
                   >
                     Excluir
                   </Button>
-                  {!category.canDelete && (
-                    <Button variant="ghost" size="sm" disabled>
-                      Em uso
-                    </Button>
-                  )}
                 </div>
               </CardContent>
             </Card>
@@ -418,6 +500,7 @@ function Categories() {
       >
         <form onSubmit={handleSubmit} noValidate>
           <Input
+            name="category-name"
             label="Nome da categoria"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -436,6 +519,7 @@ function Categories() {
                   className={`type-option ${formData.type === value ? 'active' : ''}`}
                   type="button"
                   onClick={() => handleTypeChange(value)}
+                  disabled={typeLocked}
                   style={{ '--type-color': TYPE_COLORS[value] }}
                 >
                   <span className="type-option-dot" aria-hidden="true"></span>
@@ -443,41 +527,11 @@ function Categories() {
                 </button>
               ))}
             </div>
-          </div>
-          <div className="form-group">
-            <label className="form-label">Cor</label>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              {Object.entries(TYPE_COLORS).map(([type, color]) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => handleColorChange(color)}
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '8px',
-                    border: formData.color === color ? '3px solid var(--color-text-primary)' : '2px solid var(--color-border-primary)',
-                    background: color,
-                    cursor: 'pointer',
-                    transition: 'transform 0.15s, border-color 0.15s'
-                  }}
-                  onMouseOver={(e) => e.target.style.transform = 'scale(1.1)'}
-                  onMouseOut={(e) => e.target.style.transform = 'scale(1)'}
-                  aria-label={`Cor ${color}`}
-                  aria-pressed={formData.color === color}
-                ></button>
-              ))}
-            </div>
-            <input
-              type="color"
-              value={formData.color}
-              onChange={(e) => handleColorChange(e.target.value)}
-              style={{ display: 'none' }}
-              id="category-color"
-            />
-            <label htmlFor="category-color" style={{ display: 'block', marginTop: '8px', fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
-              Ou escolha uma cor personalizada
-            </label>
+            {typeLocked && (
+              <p className="form-hint">
+                O tipo não pode ser alterado porque esta categoria é padrão ou possui vínculos.
+              </p>
+            )}
           </div>
           <div className="form-group">
             <label className="form-label">Ícone</label>
@@ -485,6 +539,7 @@ function Categories() {
               {DEFAULT_ICONS.map((icon) => {
                 const IconComponent = icon.component
                 const isSelected = formData.icon === icon.name
+                const typeColor = TYPE_COLORS[formData.type]
                 return (
                   <Tooltip key={icon.name} content={icon.label} position="top">
                     <button
@@ -492,13 +547,13 @@ function Categories() {
                       onClick={() => handleIconSelect(icon.name)}
                       className={`icon-picker ${isSelected ? 'selected' : ''}`}
                       style={{
-                        background: isSelected ? formData.color + '20' : 'var(--color-bg-tertiary)',
-                        border: isSelected ? `2px solid ${formData.color}` : '1px solid var(--color-border-primary)'
+                        background: isSelected ? typeColor + '20' : 'var(--color-bg-tertiary)',
+                        border: isSelected ? `2px solid ${typeColor}` : '1px solid var(--color-border-primary)'
                       }}
                       aria-label={`Ícone ${icon.label}`}
                       aria-pressed={isSelected}
                     >
-                      <IconComponent size={22} color={isSelected ? formData.color : 'var(--color-text-secondary)'} />
+                      <IconComponent size={22} color={isSelected ? typeColor : 'var(--color-text-secondary)'} />
                     </button>
                   </Tooltip>
                 )

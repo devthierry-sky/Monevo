@@ -9,11 +9,13 @@ import {
   Modal,
   Card,
   CardContent,
-  Badge
+  Badge,
+  useFeedback
 } from '../../components/common'
 import '../../App.css'
 
 function Budgets() {
+  const { confirm } = useFeedback()
   const [monthYear, setMonthYear] = useState(getCurrentMonthYear())
   const [budgets, setBudgets] = useState([])
   const [categories, setCategories] = useState([])
@@ -34,8 +36,8 @@ function Budgets() {
   }
 
   const budgetProgress = useMemo(() => {
-    return dataService.calculations.getBudgetProgress(budgets, transactions)
-  }, [budgets, transactions])
+    return dataService.calculations.getBudgetProgress(budgets, transactions, categories)
+  }, [budgets, transactions, categories])
 
   const totalBudget = budgetProgress.reduce((sum, b) => sum + b.limit, 0)
   const totalSpent = budgetProgress.reduce((sum, b) => sum + b.spent, 0)
@@ -88,8 +90,16 @@ function Budgets() {
     handleCloseModal()
   }
 
-  const handleDelete = (id) => {
-    if (window.confirm('Tem certeza que deseja excluir este orçamento?')) {
+  const handleDelete = async (id) => {
+    const confirmed = await confirm({
+      title: 'Excluir orçamento?',
+      message: 'O limite definido para esta categoria neste período será removido.',
+      warning: 'As movimentações da categoria não serão afetadas.',
+      confirmText: 'Excluir orçamento',
+      variant: 'danger'
+    })
+
+    if (confirmed) {
       dataService.budgets.delete(id)
       loadData()
     }

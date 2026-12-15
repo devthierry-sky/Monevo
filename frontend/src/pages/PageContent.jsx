@@ -7,10 +7,10 @@ import Categories from './categories/Categories'
 import Settings from './settings/Settings'
 import RecurringBills from './recurring-bills/RecurringBillsPage'
 
-function PageContent({ activePage }) {
+function PageContent({ activePage, onNavigate }) {
   switch (activePage) {
     case 'dashboard':
-      return <Dashboard />
+      return <Dashboard onNavigate={onNavigate} />
 
     case 'transactions':
       return <Transactions />
@@ -22,7 +22,7 @@ function PageContent({ activePage }) {
       return <Goals />
 
     case 'investments':
-      return <Investments />
+      return <Investments onNavigate={onNavigate} />
 
     case 'categories':
       return <Categories />
@@ -34,7 +34,7 @@ function PageContent({ activePage }) {
       return <Settings />
 
     default:
-      return <Dashboard />
+      return <Dashboard onNavigate={onNavigate} />
   }
 }
 

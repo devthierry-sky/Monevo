@@ -205,7 +205,9 @@ function normalizeRecurringBill(bill) {
       const currentOccurrence = dateWithClampedDay(today.getFullYear(), today.getMonth(), dueDay)
       const paidDate = currentOccurrence < startDate ? startDate : currentOccurrence
       const paidDateString = toDateOnlyString(paidDate)
-      if (paidDateString) paidOccurrences.push(paidDateString)
+      if (paidDateString && (!endDate || paidDate <= endDate)) {
+        paidOccurrences.push(paidDateString)
+      }
     }
     legacyStatusMigrated = true
   }
@@ -512,7 +514,9 @@ export const dataService = {
       return null
     },
     delete: (id) => {
-      const bills = getFromStorage(STORAGE_KEYS.recurringBills).filter(b => b.id !== id)
+      const storedBills = getFromStorage(STORAGE_KEYS.recurringBills)
+      const bills = storedBills.filter(b => b.id !== id)
+      if (bills.length === storedBills.length) return false
       saveToStorage(STORAGE_KEYS.recurringBills, bills)
       return true
     },
@@ -570,7 +574,9 @@ export const dataService = {
         .filter(c => c.total > 0)
         .sort((a, b) => b.total - a.total)
     },
-    getBudgetProgress: (budgets, transactions) => {
+    getBudgetProgress: (budgets, transactions, categories = []) => {
+      const categoryMap = new Map(categories.map(category => [category.id, category]))
+
       return budgets.map(budget => {
         const categoryTransactions = transactions.filter(t =>
           t.type === 'expense' && t.categoryId === budget.categoryId
@@ -579,6 +585,7 @@ export const dataService = {
         const percentage = budget.limit > 0 ? (spent / budget.limit) * 100 : 0
         return {
           ...budget,
+          categoryName: categoryMap.get(budget.categoryId)?.name || 'Categoria desconhecida',
           spent,
           remaining: budget.limit - spent,
           percentage: Math.round(percentage),

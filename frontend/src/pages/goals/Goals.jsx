@@ -9,11 +9,13 @@ import {
   Modal,
   Card,
   CardContent,
-  Badge
+  Badge,
+  useFeedback
 } from '../../components/common'
 import '../../App.css'
 
 function Goals() {
+  const { confirm } = useFeedback()
   const [goals, setGoals] = useState([])
   const [categories, setCategories] = useState([])
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -114,8 +116,16 @@ function Goals() {
     handleCloseModal()
   }
 
-  const handleDelete = (id) => {
-    if (window.confirm('Tem certeza que deseja excluir esta meta?')) {
+  const handleDelete = async (id) => {
+    const confirmed = await confirm({
+      title: 'Excluir meta?',
+      message: 'A meta e o progresso registrado serão removidos permanentemente.',
+      warning: 'Esta ação não afeta suas movimentações.',
+      confirmText: 'Excluir meta',
+      variant: 'danger'
+    })
+
+    if (confirmed) {
       dataService.goals.delete(id)
       loadData()
     }
