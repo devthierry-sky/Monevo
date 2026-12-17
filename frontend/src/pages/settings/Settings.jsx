@@ -117,7 +117,7 @@ function Settings() {
     const confirmed = await confirm({
       title: 'Apagar todos os dados?',
       message: 'Isso apagará TODOS os seus dados: movimentações, orçamentos, metas, investimentos, categorias e contas recorrentes.',
-      warning: 'Esta ação é irreversível. Faça um backup antes de continuar. A página será recarregada com os dados padrão.',
+      warning: 'Esta ação é irreversível. Faça um backup antes de continuar. A página será recarregada sem dados e sem categorias.',
       confirmText: 'Apagar todos os dados',
       cancelText: 'Cancelar',
       variant: 'danger'
@@ -131,7 +131,7 @@ function Settings() {
     localStorage.removeItem('monevo_investments')
     localStorage.removeItem('monevo_categories')
     localStorage.removeItem('monevo_recurring_bills')
-    notify('Todos os dados foram apagados. A página será recarregada com os dados padrão.', {
+    notify('Todos os dados foram apagados. A página será recarregada sem dados e sem categorias.', {
       tone: 'info',
       duration: 5000
     })

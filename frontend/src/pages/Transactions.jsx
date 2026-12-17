@@ -1,28 +1,30 @@
-import { useState, useEffect, useMemo } from 'react'
-import { FileText, Search } from 'lucide-react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { FileSpreadsheet, FileText, Search, X, Filter, SlidersHorizontal } from 'lucide-react'
 import { dataService } from '../services/dataService'
-import { formatCurrency, formatDate, getCurrentMonthYear, formatMonthYear } from '../utils/formatters'
+import { applyTransactionFilters, createDefaultFilters, getAvailableCategories, calculateTransactionSummary, getAvailablePeriods, hasActiveFilters, resetFilters, TRANSACTION_TYPES, SORT_OPTIONS } from '../services/transactionFilters'
+import { formatCurrency, formatDate, formatMonthYear } from '../utils/formatters'
 import {
   Button,
   Card,
   TypeBadge,
+  Badge,
   useFeedback
 } from '../components/common'
 import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
+import { ExcelExportModal } from '../components/transactions/ExcelExportModal'
+import { useValueVisibility, maskValue } from '../context/ValueVisibilityContext'
 import '../App.css'
 
-function Transactions() {
+function Transactions({ onNavigate }) {
   const { confirm } = useFeedback()
+  const { hideValues } = useValueVisibility()
   const [transactions, setTransactions] = useState([])
   const [categories, setCategories] = useState([])
-  const [monthYear, setMonthYear] = useState(getCurrentMonthYear())
-  const [typeFilter, setTypeFilter] = useState('all')
-  const [categoryFilter, setCategoryFilter] = useState('all')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [sortBy, setSortBy] = useState('date')
-  const [sortOrder, setSortOrder] = useState('desc')
+  const [filters, setFilters] = useState(() => createDefaultFilters())
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState(null)
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false)
 
   useEffect(() => {
     loadData()
@@ -33,65 +35,53 @@ function Transactions() {
     setCategories(dataService.categories.getAll())
   }
 
+  // Centralized filter logic
   const filteredTransactions = useMemo(() => {
-    let result = transactions.filter(t => t.date.startsWith(monthYear))
-
-    if (typeFilter !== 'all') {
-      result = result.filter(t => t.type === typeFilter)
-    }
-
-    if (categoryFilter !== 'all') {
-      result = result.filter(t => t.categoryId === categoryFilter)
-    }
-
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase()
-      result = result.filter(t =>
-        t.description.toLowerCase().includes(query) ||
-        t.notes?.toLowerCase().includes(query)
-      )
-    }
-
-    result.sort((a, b) => {
-      let aVal = a[sortBy]
-      let bVal = b[sortBy]
-
-      if (sortBy === 'date') {
-        aVal = new Date(aVal).getTime()
-        bVal = new Date(bVal).getTime()
-      } else if (sortBy === 'amount') {
-        aVal = Number(aVal)
-        bVal = Number(bVal)
-      } else {
-        aVal = String(aVal).toLowerCase()
-        bVal = String(bVal).toLowerCase()
-      }
-
-      if (sortOrder === 'asc') {
-        return aVal > bVal ? 1 : -1
-      }
-      return aVal < bVal ? 1 : -1
-    })
-
-    return result
-  }, [transactions, monthYear, typeFilter, categoryFilter, searchQuery, sortBy, sortOrder])
+    return applyTransactionFilters(transactions, filters, categories)
+  }, [transactions, filters, categories])
 
   const availableCategories = useMemo(() => {
-    if (typeFilter === 'all') return categories
-    return categories.filter(c => c.type === typeFilter)
-  }, [typeFilter, categories])
+    return getAvailableCategories(categories, filters.type)
+  }, [categories, filters.type])
 
-  const totalIncome = transactions
-    .filter(t => t.type === 'income' && t.date.startsWith(monthYear))
-    .reduce((sum, t) => sum + t.amount, 0)
+  const summary = useMemo(() => {
+    const monthTransactions = transactions.filter(t => t.date.startsWith(filters.monthYear))
+    return calculateTransactionSummary(monthTransactions)
+  }, [transactions, filters.monthYear])
 
-  const totalExpense = transactions
-    .filter(t => t.type === 'expense' && t.date.startsWith(monthYear))
-    .reduce((sum, t) => sum + t.amount, 0)
+  const availablePeriods = useMemo(() => {
+    return getAvailablePeriods(transactions)
+  }, [transactions])
 
-  const totalInvestment = transactions
-    .filter(t => t.type === 'investment' && t.date.startsWith(monthYear))
-    .reduce((sum, t) => sum + t.amount, 0)
+  const activeFiltersCount = useMemo(() => {
+    return hasActiveFilters(filters)
+  }, [filters])
+
+  const updateFilter = useCallback((key, value) => {
+    setFilters(prev => ({ ...prev, [key]: value }))
+  }, [])
+
+  const handleClearSearch = useCallback(() => {
+    setFilters(prev => ({ ...prev, search: '' }))
+  }, [])
+
+  const handleClearAllFilters = useCallback(() => {
+    setFilters(prev => resetFilters(prev))
+  }, [])
+
+  const handleSort = useCallback((field) => {
+    setFilters(prev => {
+      if (prev.sortBy === field) {
+        return { ...prev, sortOrder: prev.sortOrder === 'asc' ? 'desc' : 'asc' }
+      }
+      return { ...prev, sortBy: field, sortOrder: 'desc' }
+    })
+  }, [])
+
+  const getSortIcon = useCallback((field) => {
+    if (filters.sortBy !== field) return '⇅'
+    return filters.sortOrder === 'asc' ? '↑' : '↓'
+  }, [filters.sortBy, filters.sortOrder])
 
   const getCategory = (categoryId) => {
     return categories.find(c => c.id === categoryId)
@@ -107,33 +97,30 @@ function Transactions() {
     setEditingTransaction(null)
   }
 
-  const handleDelete = async (id) => {
-    const confirmed = await confirm({
-      title: 'Excluir movimentação?',
-      message: 'Esta movimentação será removida permanentemente do seu histórico.',
-      warning: 'Os indicadores e relatórios do período serão recalculados.',
-      confirmText: 'Excluir movimentação',
-      variant: 'danger'
-    })
+  const handleDelete = async (transaction) => {
+    const isRecurringExpense = Boolean(transaction.recurringBillId)
+    const confirmed = await confirm(
+      isRecurringExpense
+        ? {
+            title: 'Excluir despesa de conta recorrente?',
+            message: 'Esta despesa foi gerada pelo pagamento de uma conta recorrente e será removida.',
+            warning: 'A ocorrência voltará a ser marcada como pendente em Contas recorrentes.',
+            confirmText: 'Excluir movimentação',
+            variant: 'danger'
+          }
+        : {
+            title: 'Excluir movimentação?',
+            message: 'Esta movimentação será removida permanentemente do seu histórico.',
+            warning: 'Os indicadores e relatórios do período serão recalculados.',
+            confirmText: 'Excluir movimentação',
+            variant: 'danger'
+          }
+    )
 
     if (confirmed) {
-      dataService.transactions.delete(id)
+      dataService.transactions.delete(transaction.id)
       loadData()
     }
-  }
-
-  const handleSort = (field) => {
-    if (sortBy === field) {
-      setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')
-    } else {
-      setSortBy(field)
-      setSortOrder('desc')
-    }
-  }
-
-  const getSortIcon = (field) => {
-    if (sortBy !== field) return '⇅'
-    return sortOrder === 'asc' ? '↑' : '↓'
   }
 
   return (
@@ -148,21 +135,16 @@ function Transactions() {
             <label htmlFor="transaction-month" className="filter-label">Período</label>
             <select
               id="transaction-month"
-              value={monthYear}
-              onChange={(e) => setMonthYear(e.target.value)}
+              value={filters.monthYear}
+              onChange={(e) => updateFilter('monthYear', e.target.value)}
               className="form-select"
               style={{ width: 'auto', minWidth: '180px' }}
             >
-              {Array.from({ length: 24 }, (_, i) => {
-                const date = new Date()
-                date.setMonth(date.getMonth() - i)
-                const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-                return (
-                  <option key={value} value={value}>
-                    {formatMonthYear(value)}
-                  </option>
-                )
-              })}
+              {availablePeriods.map(period => (
+                <option key={period} value={period}>
+                  {formatMonthYear(period)}
+                </option>
+              ))}
             </select>
           </div>
           <Button variant="primary" onClick={() => handleOpenModal()}>
@@ -174,15 +156,15 @@ function Transactions() {
       <div className="summary-grid">
         <Card className="summary-card income">
           <p className="summary-card-label">Total de receitas</p>
-          <p className="summary-card-value">{formatCurrency(totalIncome)}</p>
+          <p className="summary-card-value">{maskValue(formatCurrency(summary.income), hideValues)}</p>
         </Card>
         <Card className="summary-card expense">
           <p className="summary-card-label">Total de despesas</p>
-          <p className="summary-card-value">{formatCurrency(totalExpense)}</p>
+          <p className="summary-card-value">{maskValue(formatCurrency(summary.expense), hideValues)}</p>
         </Card>
         <Card className="summary-card investment">
           <p className="summary-card-label">Total investido</p>
-          <p className="summary-card-value">{formatCurrency(totalInvestment)}</p>
+          <p className="summary-card-value">{maskValue(formatCurrency(summary.investment), hideValues)}</p>
         </Card>
       </div>
 
@@ -192,14 +174,15 @@ function Transactions() {
             <label className="filter-label" htmlFor="transaction-type-filter">Tipo</label>
             <select
               id="transaction-type-filter"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
+              value={filters.type}
+              onChange={(e) => updateFilter('type', e.target.value)}
               className="form-select"
             >
-              <option value="all">Todos</option>
-              <option value="income">Receitas</option>
-              <option value="expense">Despesas</option>
-              <option value="investment">Investimentos</option>
+              {TRANSACTION_TYPES.map(t => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -207,8 +190,8 @@ function Transactions() {
             <label className="filter-label" htmlFor="transaction-category-filter">Categoria</label>
             <select
               id="transaction-category-filter"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              value={filters.category}
+              onChange={(e) => updateFilter('category', e.target.value)}
               className="form-select"
             >
               <option value="all">Todas</option>
@@ -232,14 +215,123 @@ function Transactions() {
               <input
                 id="transaction-search"
                 type="search"
-                placeholder="Buscar por descrição ou observação..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por descrição, observação ou categoria..."
+                value={filters.search}
+                onChange={(e) => updateFilter('search', e.target.value)}
+                className="form-input"
+              />
+              {filters.search && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={handleClearSearch}
+                  aria-label="Limpar busca"
+                >
+                  <X size={14} strokeWidth={2} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="filter-group filter-group-select" style={{ minWidth: '140px' }}>
+            <label className="filter-label" htmlFor="transaction-sort">Ordenar</label>
+            <select
+              id="transaction-sort"
+              value={`${filters.sortBy},${filters.sortOrder}`}
+              onChange={(e) => {
+                const [sortBy, sortOrder] = e.target.value.split(',')
+                updateFilter('sortBy', sortBy)
+                updateFilter('sortOrder', sortOrder)
+              }}
+              className="form-select"
+            >
+              {SORT_OPTIONS.map(opt => (
+                <option key={`${opt.value},asc`} value={`${opt.value},asc`}>
+                  {opt.label} ↑
+                </option>
+              ))}
+              {SORT_OPTIONS.map(opt => (
+                <option key={`${opt.value},desc`} value={`${opt.value},desc`}>
+                  {opt.label} ↓
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
+            aria-expanded={showAdvancedFilters}
+          >
+            <SlidersHorizontal size={16} strokeWidth={2} aria-hidden="true" />
+            Avançados
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setIsExportModalOpen(true)}
+            aria-haspopup="dialog"
+          >
+            <FileSpreadsheet size={16} strokeWidth={2} aria-hidden="true" />
+            Exportar Excel
+          </Button>
+        </div>
+
+        {showAdvancedFilters && (
+          <div className="filters-row" style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--color-border-primary)' }}>
+            <div className="filter-group filter-group-select" style={{ minWidth: '160px' }}>
+              <label className="filter-label" htmlFor="transaction-value-min">Valor mínimo</label>
+              <input
+                id="transaction-value-min"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Ex: 0"
+                value={filters.valueRange?.min ?? ''}
+                onChange={(e) => updateFilter('valueRange', { ...filters.valueRange, min: e.target.value })}
                 className="form-input"
               />
             </div>
+            <div className="filter-group filter-group-select" style={{ minWidth: '160px' }}>
+              <label className="filter-label" htmlFor="transaction-value-max">Valor máximo</label>
+              <input
+                id="transaction-value-max"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Ex: 10000"
+                value={filters.valueRange?.max ?? ''}
+                onChange={(e) => updateFilter('valueRange', { ...filters.valueRange, max: e.target.value })}
+                className="form-input"
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+              <Button variant="ghost" size="sm" onClick={handleClearAllFilters}>
+                <Filter size={14} strokeWidth={2} aria-hidden="true" />
+                Limpar filtros
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
+
+        {activeFiltersCount && (
+          <div className="active-filters-badge" style={{ marginTop: '8px' }}>
+            <Badge variant="info" size="sm">
+              <Filter size={12} strokeWidth={2} aria-hidden="true" />
+              {typeof activeFiltersCount === 'number' ? activeFiltersCount : 'ativos'} filtro{typeof activeFiltersCount === 'number' && activeFiltersCount > 1 ? 's' : ''} ativo{typeof activeFiltersCount === 'number' && activeFiltersCount > 1 ? 's' : ''}
+              <button
+                type="button"
+                className="badge-clear"
+                onClick={handleClearAllFilters}
+                aria-label="Limpar todos os filtros"
+              >
+                <X size={10} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </Badge>
+          </div>
+        )}
       </Card>
 
       <section className="section">
@@ -252,15 +344,29 @@ function Transactions() {
             <div className="empty-state-icon" aria-hidden="true">
               <FileText size={28} strokeWidth={1.5} />
             </div>
-            <h3 className="empty-state-title">Nenhuma movimentação encontrada</h3>
-            <p className="empty-state-description">
-              {transactions.length === 0
-                ? 'Comece adicionando sua primeira movimentação.'
-                : 'Tente ajustar os filtros ou o período selecionado.'}
-            </p>
-            <Button variant="primary" onClick={() => handleOpenModal()}>
-              Adicionar movimentação
-            </Button>
+            {transactions.length === 0 && categories.length === 0 ? (
+              <>
+                <h3 className="empty-state-title">Comece criando sua primeira categoria</h3>
+                <p className="empty-state-description">
+                  As categorias organizam suas receitas e despesas. Crie a primeira para registrar movimentações.
+                </p>
+                <Button variant="primary" onClick={() => onNavigate?.('categories')}>
+                  Criar categoria
+                </Button>
+              </>
+            ) : (
+              <>
+                <h3 className="empty-state-title">Nenhuma movimentação encontrada</h3>
+                <p className="empty-state-description">
+                  {transactions.length === 0
+                    ? 'Comece adicionando sua primeira movimentação.'
+                    : 'Tente ajustar os filtros ou o período selecionado.'}
+                </p>
+                <Button variant="primary" onClick={() => handleOpenModal()}>
+                  Adicionar movimentação
+                </Button>
+              </>
+            )}
           </Card>
         ) : (
           <div className="table-container">
@@ -318,7 +424,7 @@ function Transactions() {
                       <td style={{ textAlign: 'right', fontWeight: 600, fontSize: '15px' }}>
                         <span className={`transaction-value-${transaction.type}`}>
                           {transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}
-                          {formatCurrency(transaction.amount)}
+                          {maskValue(formatCurrency(transaction.amount), hideValues)}
                         </span>
                       </td>
                       <td>
@@ -334,7 +440,7 @@ function Transactions() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleDelete(transaction.id)}
+                            onClick={() => handleDelete(transaction)}
                             aria-label={`Excluir movimentação ${transaction.description}`}
                           >
                             Excluir
@@ -356,6 +462,14 @@ function Transactions() {
         onClose={handleCloseModal}
         transaction={editingTransaction}
         onSaved={loadData}
+      />
+
+      <ExcelExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        initialMonthYear={filters.monthYear}
+        transactions={transactions}
+        categories={categories}
       />
     </div>
   )

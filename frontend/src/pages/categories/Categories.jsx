@@ -10,6 +10,7 @@ import {
   Badge,
   TypeBadge,
   Tooltip,
+  Select,
   useFeedback
 } from '../../components/common'
 import { 
@@ -98,9 +99,8 @@ const TYPE_LABELS = {
   investment: 'Investimentos'
 }
 
-const DEFAULT_CATEGORY_IDS = new Set(
-  Array.from({ length: 17 }, (_, index) => `cat-${index + 1}`)
-)
+const categoryNameKey = (value) =>
+  String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR')
 
 const DEFAULT_ICONS = [
   { name: 'DollarSign', component: DollarSign, label: 'Dinheiro' },
@@ -138,6 +138,10 @@ function Categories() {
     icon: 'CreditCard'
   })
   const [errors, setErrors] = useState({})
+  const [reassignCategory, setReassignCategory] = useState(null)
+  const [reassignTargetId, setReassignTargetId] = useState('')
+  const [reassignError, setReassignError] = useState('')
+  const [isReassigning, setIsReassigning] = useState(false)
 
   useEffect(() => {
     loadData()
@@ -163,7 +167,6 @@ function Categories() {
         linkedBudgets.length +
         linkedGoals.length +
         linkedBills.length
-      const isDefault = DEFAULT_CATEGORY_IDS.has(cat.id)
 
       return {
         ...cat,
@@ -172,9 +175,7 @@ function Categories() {
         goalCount: linkedGoals.length,
         recurringBillCount: linkedBills.length,
         referenceCount,
-        totalAmount,
-        isDefault,
-        canDelete: !isDefault && referenceCount === 0
+        totalAmount
       }
     })
   }, [categories, transactions, budgets, goals, recurringBills])
@@ -183,6 +184,13 @@ function Categories() {
     if (activeTab === 'all') return categoriesWithUsage
     return categoriesWithUsage.filter(c => c.type === activeTab)
   }, [categoriesWithUsage, activeTab])
+
+  const reassignTargets = useMemo(() => {
+    if (!reassignCategory) return []
+    return categoriesWithUsage.filter(category =>
+      category.type === reassignCategory.type && category.id !== reassignCategory.id
+    )
+  }, [categoriesWithUsage, reassignCategory])
 
   const handleOpenModal = (category = null) => {
     if (category) {
@@ -221,14 +229,16 @@ function Categories() {
 
   const validateForm = () => {
     const newErrors = {}
-    const normalizedName = formData.name.trim().toLowerCase()
-    const duplicate = categories.some(category =>
-      category.id !== editingCategory?.id &&
-      category.type === formData.type &&
-      category.name.trim().toLowerCase() === normalizedName
-    )
+    const nameKey = categoryNameKey(formData.name)
+    const duplicate = nameKey
+      ? categories.some(category =>
+        category.id !== editingCategory?.id &&
+        category.type === formData.type &&
+        categoryNameKey(category.name) === nameKey
+      )
+      : false
 
-    if (!formData.name.trim()) newErrors.name = 'Informe o nome da categoria'
+    if (!nameKey) newErrors.name = 'Informe o nome da categoria'
     if (duplicate) newErrors.name = 'Já existe uma categoria com este nome neste tipo'
     if (!formData.type) newErrors.type = 'Selecione o tipo'
     setErrors(newErrors)
@@ -240,22 +250,31 @@ function Categories() {
     if (!validateForm()) return
 
     const categoryData = {
-      name: formData.name.trim(),
+      name: formData.name,
       type: formData.type,
       color: TYPE_COLORS[formData.type],
       icon: formData.icon
     }
 
-    if (editingCategory) {
-      dataService.categories.update(editingCategory.id, categoryData)
-      notify('Categoria atualizada com sucesso.')
-    } else {
-      dataService.categories.create(categoryData)
-      notify('Categoria criada com sucesso.')
-    }
+    try {
+      if (editingCategory) {
+        dataService.categories.update(editingCategory.id, categoryData)
+        notify('Categoria atualizada com sucesso.')
+      } else {
+        dataService.categories.create(categoryData)
+        notify('Categoria criada com sucesso.')
+      }
 
-    loadData()
-    handleCloseModal()
+      loadData()
+      handleCloseModal()
+    } catch (error) {
+      if (error?.field === 'name' || error?.field === 'type') {
+        setErrors({ [error.field]: error.message })
+        return
+      }
+
+      notify(error?.message || 'Não foi possível salvar a categoria.', { tone: 'error' })
+    }
   }
 
   const getUsageSummary = (category) => {
@@ -275,31 +294,13 @@ function Categories() {
     return parts.join(' · ')
   }
 
-  const handleDelete = async (id) => {
-    const category = categoriesWithUsage.find(c => c.id === id)
+  const handleDelete = async (category) => {
     if (!category) return
 
-    if (category.isDefault) {
-      await confirm({
-        title: 'Categoria padrão',
-        message: `"${category.name}" é uma categoria padrão do Monevo e não pode ser excluída.`,
-        warning: 'Você ainda pode editar o nome, a cor e o ícone. O tipo permanece bloqueado para manter a consistência dos dados.',
-        showCancel: false,
-        confirmText: 'Entendi',
-        variant: 'primary'
-      })
-      return
-    }
-
     if (category.referenceCount > 0) {
-      await confirm({
-        title: 'Categoria em uso',
-        message: `"${category.name}" não pode ser excluída porque ainda possui vínculos.`,
-        warning: `Vínculos encontrados: ${getUsageSummary(category)}. Substitua ou remova esses vínculos antes de excluir a categoria.`,
-        showCancel: false,
-        confirmText: 'Entendi',
-        variant: 'primary'
-      })
+      setReassignCategory(category)
+      setReassignTargetId('')
+      setReassignError('')
       return
     }
 
@@ -311,16 +312,54 @@ function Categories() {
       variant: 'danger'
     })
 
-    if (confirmed) {
-      dataService.categories.delete(id)
+    if (!confirmed) return
+
+    try {
+      dataService.categories.delete(category.id)
       notify('Categoria excluída com sucesso.')
-      loadData()
+    } catch (error) {
+      notify(error?.message || 'Não foi possível excluir a categoria.', { tone: 'error' })
+    }
+
+    loadData()
+  }
+
+  const handleCloseReassignModal = () => {
+    setReassignCategory(null)
+    setReassignTargetId('')
+    setReassignError('')
+  }
+
+  const handleConfirmReassign = async () => {
+    if (!reassignCategory) return
+
+    setReassignError('')
+    setIsReassigning(true)
+
+    try {
+      if (reassignTargetId) {
+        dataService.categories.reassignAndDelete(reassignCategory.id, reassignTargetId)
+        handleCloseReassignModal()
+        loadData()
+        notify('Categoria excluída e vínculos reatribuídos com sucesso.')
+      } else {
+        dataService.categories.delete(reassignCategory.id)
+        handleCloseReassignModal()
+        loadData()
+        notify('Categoria excluída. Os vínculos ficaram sem categoria.')
+      }
+    } catch (error) {
+      if (error?.field === 'target') {
+        setReassignError(error.message)
+      } else {
+        notify(error?.message || 'Não foi possível excluir a categoria.', { tone: 'error' })
+      }
+    } finally {
+      setIsReassigning(false)
     }
   }
 
-  const typeLocked = Boolean(
-    editingCategory && (editingCategory.isDefault || editingCategory.referenceCount > 0)
-  )
+  const typeLocked = Boolean(editingCategory && editingCategory.referenceCount > 0)
 
   const handleTypeChange = (type) => {
     if (typeLocked) return
@@ -432,9 +471,6 @@ function Categories() {
                 </h3>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <TypeBadge type={category.type} />
-                  {category.isDefault && (
-                    <Badge variant="default" size="sm">Padrão</Badge>
-                  )}
                   {category.referenceCount > 0 && (
                     <Badge variant="warning" size="sm">Em uso</Badge>
                   )}
@@ -480,7 +516,7 @@ function Categories() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => handleDelete(category.id)}
+                    onClick={() => handleDelete(category)}
                     aria-label={`Excluir categoria ${category.name}`}
                   >
                     Excluir
@@ -529,7 +565,7 @@ function Categories() {
             </div>
             {typeLocked && (
               <p className="form-hint">
-                O tipo não pode ser alterado porque esta categoria é padrão ou possui vínculos.
+                O tipo não pode ser alterado porque esta categoria possui vínculos.
               </p>
             )}
           </div>
@@ -569,6 +605,59 @@ function Categories() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(reassignCategory)}
+        onClose={handleCloseReassignModal}
+        title="Excluir categoria"
+        size="md"
+        closeOnOverlayClick={!isReassigning}
+      >
+        {reassignCategory && (
+          <>
+            <p style={{ margin: '0 0 var(--space-3)', color: 'var(--color-text-secondary)', lineHeight: 'var(--line-height-relaxed)' }}>
+              "{reassignCategory.name}" está em uso. Escolha uma categoria de destino ou exclua sem reatribuir; nenhum lançamento será apagado.
+            </p>
+            <p className="category-usage-summary">
+              Vínculos: {getUsageSummary(reassignCategory)}
+            </p>
+
+            <Select
+              name="reassign-target"
+              label="Categoria de destino"
+              value={reassignTargetId}
+              onChange={(e) => {
+                setReassignTargetId(e.target.value)
+                if (reassignError) setReassignError('')
+              }}
+              options={[
+                { value: '', label: 'Sem reatribuir (manter sem categoria)' },
+                ...reassignTargets.map(category => ({ value: category.id, label: category.name }))
+              ]}
+              error={reassignError}
+            />
+            {reassignTargets.length === 0 && (
+              <p className="form-hint" style={{ marginTop: 0 }}>
+                Não há outra categoria deste tipo. Você pode excluir sem reatribuir; os vínculos ficarão sem categoria.
+              </p>
+            )}
+
+            <div className="card-footer">
+              <Button variant="secondary" type="button" onClick={handleCloseReassignModal}>
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                type="button"
+                onClick={handleConfirmReassign}
+                loading={isReassigning}
+              >
+                {reassignTargetId ? 'Reatribuir e excluir' : 'Excluir sem reatribuir'}
+              </Button>
+            </div>
+          </>
+        )}
       </Modal>
     </div>
   )

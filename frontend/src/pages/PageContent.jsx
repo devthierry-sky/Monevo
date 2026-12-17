@@ -13,10 +13,10 @@ function PageContent({ activePage, onNavigate }) {
       return <Dashboard onNavigate={onNavigate} />
 
     case 'transactions':
-      return <Transactions />
+      return <Transactions onNavigate={onNavigate} />
 
     case 'budgets':
-      return <Budgets />
+      return <Budgets onNavigate={onNavigate} />
 
     case 'goals':
       return <Goals />

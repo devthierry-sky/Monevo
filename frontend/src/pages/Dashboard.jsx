@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays, Eye, EyeOff, HelpCircle } from 'lucide-react'
 import { dataService } from '../services/dataService'
 import { formatCurrency, getCurrentMonthYear } from '../utils/formatters'
 import StatCard from '../components/dashboard/StatCard'
 import RecurringBills from '../components/recurring-bills/RecurringBills'
 import BudgetProgress from '../components/dashboard/BudgetProgress'
 import ExpenseChart from '../components/dashboard/ExpenseChart'
-import { Button, useFeedback } from '../components/common'
+import { Button, useFeedback, HelpModal } from '../components/common'
 import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
+import { useValueVisibility, maskValue } from '../context/ValueVisibilityContext'
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
 import '../App.css'
 
 const MESES = [
@@ -19,6 +21,7 @@ const MESES = [
 
 function Dashboard({ onNavigate }) {
   const { notify } = useFeedback()
+  const { hideValues, toggleHideValues } = useValueVisibility()
   const [mesSelecionado, setMesSelecionado] = useState(getCurrentMonthYear())
   const [seletorAberto, setSeletorAberto] = useState(false)
   const [anoVisivel, setAnoVisivel] = useState(
@@ -26,8 +29,20 @@ function Dashboard({ onNavigate }) {
   )
   const [dataVersion, setDataVersion] = useState(0)
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
 
   const seletorRef = useRef(null)
+
+  // Global keyboard shortcuts
+  useKeyboardShortcuts({
+    onNewTransaction: () => setIsTransactionModalOpen(true),
+    onSearch: () => {
+      // Focus the month selector as a simple search trigger
+      seletorRef.current?.querySelector('button')?.focus()
+      setSeletorAberto(true)
+    },
+    onToggleHelp: () => setIsHelpOpen(true),
+  })
 
   const snapshot = useMemo(() => ({
     version: dataVersion,
@@ -125,25 +140,25 @@ function Dashboard({ onNavigate }) {
     {
       id: 'balance',
       title: 'Saldo total',
-      value: formatCurrency(balance),
+      value: maskValue(formatCurrency(balance), hideValues),
       type: 'balance'
     },
     {
       id: 'income',
       title: 'Receitas do mês',
-      value: formatCurrency(monthlyTotalIncome),
+      value: maskValue(formatCurrency(monthlyTotalIncome), hideValues),
       type: 'income'
     },
     {
       id: 'expense',
       title: 'Despesas do mês',
-      value: formatCurrency(monthlyTotalExpense),
+      value: maskValue(formatCurrency(monthlyTotalExpense), hideValues),
       type: 'expense'
     },
     {
       id: 'investment',
       title: 'Investimentos do mês',
-      value: formatCurrency(monthlyTotalInvestment),
+      value: maskValue(formatCurrency(monthlyTotalInvestment), hideValues),
       type: 'investment'
     }
   ]
@@ -188,6 +203,25 @@ function Dashboard({ onNavigate }) {
           <Button variant="secondary" onClick={() => onNavigate?.('transactions')}>
             Extrato
           </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleHideValues}
+            aria-label={hideValues ? 'Mostrar valores' : 'Ocultar valores'}
+            aria-pressed={hideValues}
+            title={hideValues ? 'Mostrar valores' : 'Ocultar valores'}
+          >
+            {hideValues ? <EyeOff size={18} strokeWidth={2} aria-hidden="true" /> : <Eye size={18} strokeWidth={2} aria-hidden="true" />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsHelpOpen(true)}
+            aria-label="Atalhos de teclado"
+            title="Atalhos de teclado (Shift+?)"
+          >
+            <HelpCircle size={18} strokeWidth={2} aria-hidden="true" />
+          </Button>
           <Button variant="primary" onClick={() => setIsTransactionModalOpen(true)}>
             Nova movimentação
           </Button>
@@ -211,6 +245,7 @@ function Dashboard({ onNavigate }) {
             }}
             aria-haspopup="true"
             aria-expanded={seletorAberto}
+            data-seletor-abierto={seletorAberto}
             aria-label={`Seletor de mês e ano. Período atual: ${mesAtual} de ${mesSelecionado.split('-')[0]}`}
           >
             <span>{mesAtual} de {mesSelecionado.split('-')[0]}</span>
@@ -314,6 +349,11 @@ function Dashboard({ onNavigate }) {
         isOpen={isTransactionModalOpen}
         onClose={() => setIsTransactionModalOpen(false)}
         onSaved={handleTransactionSaved}
+      />
+
+      <HelpModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
       />
     </div>
   )

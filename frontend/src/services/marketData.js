@@ -208,14 +208,16 @@ export async function getCDIRates() {
     fetchCDIDailyRate(),
     fetchCDIAnnualRate()
   ])
-  
+
+  // Sem a API do BCB não inventa taxas: o indicador fica indisponível e o cache não é gravado.
+  const hasRates = Number.isFinite(daily) && Number.isFinite(annual)
   const result = {
-    daily: daily ?? 0.00045, // Fallback ~11.5% annual
-    annual: annual ?? 0.1175, // Fallback ~11.75% annual
-    updatedAt: new Date()
+    daily: hasRates ? daily : null,
+    annual: hasRates ? annual : null,
+    updatedAt: hasRates ? new Date() : null
   }
-  
-  setCDICache(result)
+
+  if (hasRates) setCDICache(result)
   return result
 }
 

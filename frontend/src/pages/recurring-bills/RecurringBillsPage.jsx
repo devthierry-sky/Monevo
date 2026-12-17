@@ -35,6 +35,11 @@ const FREQUENCY_LABELS = {
 
 const DAY_BASED_FREQUENCIES = ['monthly', 'quarterly', 'semiannual', 'yearly']
 
+const AMOUNT_MODES = [
+  { value: 'fixed', label: 'Fixo' },
+  { value: 'variable', label: 'Variável' }
+]
+
 function getTodayString() {
   const today = new Date()
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
@@ -49,6 +54,7 @@ function createEmptyForm() {
   return {
     description: '',
     amount: '',
+    amountMode: 'fixed',
     categoryId: '',
     dueDay: '',
     frequency: 'monthly',
@@ -67,6 +73,10 @@ function RecurringBillsPage() {
   const [editingBill, setEditingBill] = useState(null)
   const [formData, setFormData] = useState(createEmptyForm())
   const [errors, setErrors] = useState({})
+  const [editingOccurrence, setEditingOccurrence] = useState(null)
+  const [occurrenceAmount, setOccurrenceAmount] = useState('')
+  const [occurrenceError, setOccurrenceError] = useState('')
+  const [isSavingAmount, setIsSavingAmount] = useState(false)
 
   useEffect(() => {
     loadData()
@@ -108,6 +118,7 @@ function RecurringBillsPage() {
       setFormData({
         description: bill.description,
         amount: String(bill.amount),
+        amountMode: bill.amountMode || 'fixed',
         categoryId: bill.categoryId || '',
         dueDay: String(bill.dueDay || anchor.getDate()),
         frequency: bill.frequency || 'monthly',
@@ -161,6 +172,7 @@ function RecurringBillsPage() {
     const billData = {
       description: formData.description.trim(),
       amount: Number(formData.amount),
+      amountMode: formData.amountMode,
       categoryId: formData.categoryId || null,
       dueDay,
       startDate: formData.startDate,
@@ -189,7 +201,7 @@ function RecurringBillsPage() {
       title: 'Excluir conta recorrente?',
       message: `As próximas ocorrências de "${bill?.description || 'conta selecionada'}" deixarão de ser geradas.`,
       warning: paidCount > 0
-        ? `O histórico de ${paidCount} pagamento${paidCount !== 1 ? 's' : ''} desta conta também será removido, pois ele pertence ao cadastro da conta. As movimentações já lançadas não serão alteradas.`
+        ? 'Os marcadores de pagamento serão removidos do cadastro da conta. As despesas já geradas permanecem em Movimentações.'
         : 'Esta ação não afeta suas movimentações já lançadas.',
       confirmText: 'Excluir conta',
       variant: 'danger'
@@ -206,20 +218,91 @@ function RecurringBillsPage() {
 
   const handleToggleOccurrence = (occurrence) => {
     const willBePaid = occurrence.status !== 'paid'
-    dataService.recurringBills.toggleOccurrencePaid(
+    const result = dataService.recurringBills.toggleOccurrencePaid(
       occurrence.billId,
       occurrence.dueDate,
       willBePaid
     )
-    notify(willBePaid ? 'Pagamento registrado.' : 'Pagamento desmarcado.', {
-      tone: willBePaid ? 'success' : 'info'
-    })
+
+    if (result) {
+      if (!willBePaid) {
+        notify('Pagamento desmarcado e despesa vinculada removida das movimentações.', {
+          tone: 'info'
+        })
+      } else if (result.created) {
+        notify('Pagamento registrado e despesa criada em Movimentações.', {
+          tone: 'success'
+        })
+      } else {
+        notify('Pagamento já estava registrado; nenhuma nova despesa foi criada.', {
+          tone: 'success'
+        })
+      }
+    }
+
     loadData()
   }
 
   const handleToggleNext = (bill) => {
     const occurrence = nextOccurrences[bill.id]
     if (occurrence) handleToggleOccurrence(occurrence)
+  }
+
+  const handleOpenOccurrenceAmount = (occurrence) => {
+    setEditingOccurrence(occurrence)
+    setOccurrenceAmount(String(occurrence.amount))
+    setOccurrenceError('')
+  }
+
+  const handleCloseOccurrenceAmount = () => {
+    setEditingOccurrence(null)
+    setOccurrenceAmount('')
+    setOccurrenceError('')
+  }
+
+  const handleSaveOccurrenceAmount = async (event) => {
+    event.preventDefault()
+    if (!editingOccurrence || isSavingAmount) return
+
+    const numericAmount = Number(occurrenceAmount)
+    if (!occurrenceAmount || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setOccurrenceError('Informe um valor válido')
+      return
+    }
+
+    if (editingOccurrence.status === 'paid') {
+      const confirmed = await confirm({
+        title: 'Atualizar ocorrência já paga?',
+        message: 'Esta ocorrência já foi paga. Ao salvar, a despesa vinculada será atualizada; nenhuma nova despesa será criada.',
+        confirmText: 'Salvar valor',
+        variant: 'danger'
+      })
+      if (!confirmed) return
+    }
+
+    setIsSavingAmount(true)
+    try {
+      const result = dataService.recurringBills.setOccurrenceAmount(
+        editingOccurrence.billId,
+        editingOccurrence.dueDate,
+        numericAmount
+      )
+      notify(
+        result?.transactionUpdated
+          ? 'Valor da ocorrência atualizado e despesa vinculada ajustada.'
+          : 'Valor da ocorrência atualizado.'
+      )
+      handleCloseOccurrenceAmount()
+      loadData()
+    } catch (error) {
+      if (error?.field === 'amount') {
+        setOccurrenceError(error.message || 'Informe um valor válido')
+      } else {
+        notify(error?.message || 'Não foi possível atualizar o valor da ocorrência.', { tone: 'error' })
+      }
+    } finally {
+      setIsSavingAmount(false)
+    }
   }
 
   const pendingUpcoming = upcomingOccurrences.filter(occurrence => occurrence.status !== 'paid')
@@ -278,7 +361,9 @@ function RecurringBillsPage() {
                   <CardContent>
                     <div className="recurring-bill-details">
                       <div>
-                        <p className="recurring-bill-detail-label">Valor</p>
+                        <p className="recurring-bill-detail-label">
+                          {bill.amountMode === 'variable' ? 'Valor padrão' : 'Valor'}
+                        </p>
                         <p className="recurring-bill-detail-value recurring-bill-detail-value-danger">
                           {formatCurrency(bill.amount)}
                         </p>
@@ -293,6 +378,7 @@ function RecurringBillsPage() {
 
                     <div className="recurring-bill-meta-row">
                       <Badge variant="info">{FREQUENCY_LABELS[bill.frequency] || bill.frequency}</Badge>
+                      {bill.amountMode === 'variable' && <Badge variant="warning">Valor variável</Badge>}
                       {category && <Badge variant="default">{category.name}</Badge>}
                       {bill.endDate && <Badge variant="default">Até {formatDate(bill.endDate)}</Badge>}
                     </div>
@@ -355,7 +441,7 @@ function RecurringBillsPage() {
                       <th>Categoria</th>
                       <th>Valor</th>
                       <th>Status</th>
-                      <th style={{ width: '150px' }}>Ações</th>
+                      <th style={{ width: '210px' }}>Ações</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -369,13 +455,25 @@ function RecurringBillsPage() {
                           <td style={{ fontWeight: 600 }}>{formatCurrency(occurrence.amount)}</td>
                           <td><StatusBadge status={getOccurrenceStatus(occurrence)} /></td>
                           <td>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleToggleOccurrence(occurrence)}
-                            >
-                              {occurrence.status === 'paid' ? 'Desmarcar' : 'Marcar pago'}
-                            </Button>
+                            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                              {occurrence.amountMode === 'variable' && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleOpenOccurrenceAmount(occurrence)}
+                                  aria-label={`Editar valor da ocorrência de ${formatDate(occurrence.dueDate)}`}
+                                >
+                                  Editar valor
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleToggleOccurrence(occurrence)}
+                              >
+                                {occurrence.status === 'paid' ? 'Desmarcar' : 'Marcar pago'}
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       )
@@ -408,7 +506,7 @@ function RecurringBillsPage() {
           <div className="form-grid-2">
             <Input
               name="amount"
-              label="Valor"
+              label={formData.amountMode === 'variable' ? 'Valor padrão' : 'Valor'}
               type="number"
               step="0.01"
               min="0.01"
@@ -428,6 +526,20 @@ function RecurringBillsPage() {
               required
             />
           </div>
+
+          <Select
+            name="amountMode"
+            label="Tipo de valor"
+            value={formData.amountMode}
+            onChange={(e) => setFormData({ ...formData, amountMode: e.target.value })}
+            options={AMOUNT_MODES}
+          />
+
+          {formData.amountMode === 'variable' && (
+            <p className="form-hint">
+              Cada ocorrência pode ter um valor próprio, ajustado em Próximos vencimentos.
+            </p>
+          )}
 
           <Input
             name="startDate"
@@ -481,6 +593,53 @@ function RecurringBillsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(editingOccurrence)}
+        onClose={handleCloseOccurrenceAmount}
+        title="Editar valor da ocorrência"
+        size="sm"
+      >
+        {editingOccurrence && (
+          <form onSubmit={handleSaveOccurrenceAmount} noValidate>
+            <div className="occurrence-amount-summary">
+              <p className="occurrence-amount-description">{editingOccurrence.description}</p>
+              <p className="occurrence-amount-date">Vencimento: {formatDate(editingOccurrence.dueDate)}</p>
+              {editingOccurrence.status === 'paid' && <Badge variant="success">Paga</Badge>}
+            </div>
+
+            <Input
+              name="occurrenceAmount"
+              label="Valor da ocorrência"
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={occurrenceAmount}
+              onChange={(e) => {
+                setOccurrenceAmount(e.target.value)
+                if (occurrenceError) setOccurrenceError('')
+              }}
+              error={occurrenceError}
+              required
+            />
+
+            {editingOccurrence.status === 'paid' && (
+              <p className="form-hint">
+                Esta ocorrência já foi paga. Ao salvar, a despesa vinculada será atualizada; nenhuma nova despesa será criada.
+              </p>
+            )}
+
+            <div className="card-footer">
+              <Button variant="secondary" type="button" onClick={handleCloseOccurrenceAmount} disabled={isSavingAmount}>
+                Cancelar
+              </Button>
+              <Button variant="primary" type="submit" loading={isSavingAmount}>
+                Salvar valor
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   )

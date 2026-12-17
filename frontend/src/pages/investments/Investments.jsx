@@ -27,6 +27,7 @@ import {
   Modal,
   useFeedback
 } from '../../components/common'
+import { useValueVisibility, maskValue } from '../../context/ValueVisibilityContext'
 import {
   DonutChart,
   PortfolioEvolutionChart,
@@ -142,7 +143,9 @@ function PeriodSelector({ value, onChange, label }) {
   )
 }
 
-function SummaryCard({ icon: Icon, label, value, hint, tone = '', unavailable = false }) {
+function SummaryCard({ icon: Icon, label, value, hint, tone = '', unavailable = false, mask = false }) {
+  const { hideValues } = useValueVisibility()
+  const displayValue = mask && hideValues ? maskValue(value, hideValues) : value
   return (
     <Card className={`investment-summary-card ${tone} ${unavailable ? 'is-unavailable' : ''}`.trim()}>
       <CardContent>
@@ -152,7 +155,7 @@ function SummaryCard({ icon: Icon, label, value, hint, tone = '', unavailable = 
           </span>
           <span>{label}</span>
         </div>
-        <p className="investment-summary-value">{value}</p>
+        <p className="investment-summary-value">{displayValue}</p>
         <p className="investment-summary-hint">{hint}</p>
       </CardContent>
     </Card>
@@ -161,6 +164,7 @@ function SummaryCard({ icon: Icon, label, value, hint, tone = '', unavailable = 
 
 function Investments({ onNavigate }) {
   const { notify } = useFeedback()
+  const { hideValues } = useValueVisibility()
   const [dataVersion, setDataVersion] = useState(0)
   const [evolutionPeriod, setEvolutionPeriod] = useState(12)
   const [contributionsPeriod, setContributionsPeriod] = useState(12)
@@ -485,7 +489,15 @@ function Investments({ onNavigate }) {
       hasDividends: dividendTotal > 0,
       marketQuotes,
       cdiRates,
-      lastQuotesUpdate: marketQuotes && Object.keys(marketQuotes).length > 0 ? new Date() : null
+      // Usa a data real informada pela fonte da cotação; nunca fabrica "atualizado agora".
+      lastQuotesUpdate: (() => {
+        const times = Object.values(marketQuotes || {})
+          .map(quote => new Date(quote?.marketTime))
+          .filter(date => !Number.isNaN(date.getTime()))
+        return times.length > 0
+          ? new Date(Math.max(...times.map(date => date.getTime())))
+          : null
+      })()
     }
   }, [investments, investmentTransactions, dividendTransactions, categories, marketQuotes, cdiRates])
 
@@ -744,12 +756,14 @@ function Investments({ onNavigate }) {
                     ? 'Inclui evolução calculada pelo CDI para renda fixa.'
                     : 'Valor calculado a partir de quantidades/preços informados manualmente.'}
               tone="patrimony"
+              mask
             />
             <SummaryCard
               icon={ArrowDownCircle}
               label="Total aportado"
               value={formatCurrency(model.totalContributed)}
               hint={`${model.events.length} registro${model.events.length !== 1 ? 's' : ''} de aporte`}
+              mask
             />
             <SummaryCard
               icon={model.totalProfitLoss !== null && model.totalProfitLoss < 0 ? TrendingDown : TrendingUp}
@@ -760,6 +774,7 @@ function Investments({ onNavigate }) {
                 : 'Valor atual menos total aportado.'}
               tone={model.totalProfitLoss !== null && model.totalProfitLoss < 0 ? 'negative' : 'positive'}
               unavailable={model.totalProfitLoss === null}
+              mask
             />
             <SummaryCard
               icon={Percent}
@@ -778,6 +793,7 @@ function Investments({ onNavigate }) {
               label="Aportes no período"
               value={formatCurrency(contributionsPeriodTotal)}
               hint={`${contributionsPeriodLabel.charAt(0).toUpperCase()}${contributionsPeriodLabel.slice(1)}`}
+              mask
             />
             <SummaryCard
               icon={Gift}
@@ -787,6 +803,7 @@ function Investments({ onNavigate }) {
                 ? 'Proventos registrados na carteira.'
                 : 'Nenhum dado de proventos no modelo atual.'}
               unavailable={!model.hasDividends}
+              mask
             />
           </section>
 
@@ -944,7 +961,7 @@ function Investments({ onNavigate }) {
                           <div className="investment-metric">
                             <span className="investment-metric-label">Aportado</span>
                             <strong className="investment-metric-value">
-                              {formatCurrency(investment.contributed)}
+                              {maskValue(formatCurrency(investment.contributed), hideValues)}
                             </strong>
                           </div>
                           <div className="investment-metric">
@@ -962,7 +979,7 @@ function Investments({ onNavigate }) {
                               <strong className={`investment-metric-value ${investment.currentValue === null ? 'is-unavailable' : ''}`}>
                                 {investment.currentValue === null
                                   ? 'Dados indisponíveis'
-                                  : formatCurrency(investment.currentValue)}
+                                  : maskValue(formatCurrency(investment.currentValue), hideValues)}
                               </strong>
                               {investment.currentValue !== null && investment.valueSource && (
                                 <Badge 

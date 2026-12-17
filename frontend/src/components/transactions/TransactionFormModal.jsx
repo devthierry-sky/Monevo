@@ -24,6 +24,12 @@ function createEmptyForm(type = 'expense') {
   }
 }
 
+const CATEGORY_TYPE_LABELS = {
+  income: 'receita',
+  expense: 'despesa',
+  investment: 'investimento'
+}
+
 function formFromTransaction(transaction) {
   return {
     description: transaction.description,
@@ -55,7 +61,7 @@ export function TransactionFormModal({
     if (!formData.description.trim()) newErrors.description = 'Informe a descrição'
     if (!formData.amount || Number(formData.amount) <= 0) newErrors.amount = 'Informe um valor válido'
     if (!formData.type) newErrors.type = 'Selecione o tipo'
-    if (!formData.categoryId) newErrors.categoryId = 'Selecione uma categoria'
+    if (!formData.categoryId) newErrors.categoryId = 'Crie uma categoria antes de salvar esta movimentação.'
     if (!formData.date) newErrors.date = 'Informe a data'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
@@ -145,6 +151,11 @@ export function TransactionFormModal({
           placeholder="Selecione uma categoria"
           required
         />
+        {availableCategories.length === 0 && (
+          <p className="form-hint" role="status">
+            Nenhuma categoria de {CATEGORY_TYPE_LABELS[formData.type]} cadastrada. Crie uma em Categorias.
+          </p>
+        )}
         <Textarea
           name="notes"
           label="Observações (opcional)"

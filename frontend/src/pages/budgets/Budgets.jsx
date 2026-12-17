@@ -14,7 +14,7 @@ import {
 } from '../../components/common'
 import '../../App.css'
 
-function Budgets() {
+function Budgets({ onNavigate }) {
   const { confirm } = useFeedback()
   const [monthYear, setMonthYear] = useState(getCurrentMonthYear())
   const [budgets, setBudgets] = useState([])
@@ -64,7 +64,11 @@ function Budgets() {
 
   const validateForm = () => {
     const newErrors = {}
-    if (!formData.categoryId) newErrors.categoryId = 'Selecione uma categoria'
+    if (!formData.categoryId) {
+      newErrors.categoryId = categories.length === 0
+        ? 'Crie uma categoria de despesa antes de definir um orçamento.'
+        : 'Selecione uma categoria'
+    }
     if (!formData.limit || Number(formData.limit) <= 0) newErrors.limit = 'Informe um valor válido'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
@@ -169,13 +173,27 @@ function Budgets() {
             <div className="empty-state-icon" aria-hidden="true">
               <Wallet size={28} strokeWidth={1.5} />
             </div>
-            <h3 className="empty-state-title">Nenhum orçamento definido</h3>
-            <p className="empty-state-description">
-              Crie seu primeiro orçamento para começar a controlar seus gastos por categoria.
-            </p>
-            <Button variant="primary" onClick={() => handleOpenModal()}>
-              Criar orçamento
-            </Button>
+            {categories.length === 0 ? (
+              <>
+                <h3 className="empty-state-title">Crie uma categoria de despesa</h3>
+                <p className="empty-state-description">
+                  Orçamentos são definidos por categoria de despesa. Crie a primeira em Categorias.
+                </p>
+                <Button variant="primary" onClick={() => onNavigate?.('categories')}>
+                  Criar categoria de despesa
+                </Button>
+              </>
+            ) : (
+              <>
+                <h3 className="empty-state-title">Nenhum orçamento definido</h3>
+                <p className="empty-state-description">
+                  Crie seu primeiro orçamento para começar a controlar seus gastos por categoria.
+                </p>
+                <Button variant="primary" onClick={() => handleOpenModal()}>
+                  Criar orçamento
+                </Button>
+              </>
+            )}
           </Card>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
@@ -252,6 +270,11 @@ function Budgets() {
             placeholder="Selecione uma categoria"
             required
           />
+          {categories.length === 0 && (
+            <p className="form-hint" role="status">
+              Crie uma categoria de despesa antes de definir um orçamento.
+            </p>
+          )}
           <Input
             label="Limite mensal"
             type="number"

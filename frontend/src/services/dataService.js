@@ -24,76 +24,72 @@ function generateId() {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
 }
 
-const defaultCategories = [
-  { id: 'cat-1', name: 'Salário', type: 'income', color: '#3fb950', icon: '💰' },
-  { id: 'cat-2', name: 'Freelance', type: 'income', color: '#3fb950', icon: '💻' },
-  { id: 'cat-3', name: 'Investimentos', type: 'income', color: '#3fb950', icon: '📈' },
-  { id: 'cat-4', name: 'Outras receitas', type: 'income', color: '#3fb950', icon: '💵' },
-  { id: 'cat-5', name: 'Moradia', type: 'expense', color: '#f85149', icon: '🏠' },
-  { id: 'cat-6', name: 'Alimentação', type: 'expense', color: '#f85149', icon: '🍔' },
-  { id: 'cat-7', name: 'Transporte', type: 'expense', color: '#f85149', icon: '🚌' },
-  { id: 'cat-8', name: 'Saúde', type: 'expense', color: '#f85149', icon: '🏥' },
-  { id: 'cat-9', name: 'Educação', type: 'expense', color: '#f85149', icon: '📚' },
-  { id: 'cat-10', name: 'Lazer', type: 'expense', color: '#f85149', icon: '🎮' },
-  { id: 'cat-11', name: 'Compras', type: 'expense', color: '#f85149', icon: '🛍️' },
-  { id: 'cat-12', name: 'Outras despesas', type: 'expense', color: '#f85149', icon: '💸' },
-  { id: 'cat-13', name: 'Renda Fixa', type: 'investment', color: '#1F6FEB', icon: '🏛️' },
-  { id: 'cat-14', name: 'Renda Variável', type: 'investment', color: '#1F6FEB', icon: '📊' },
-  { id: 'cat-15', name: 'Fundos', type: 'investment', color: '#1F6FEB', icon: '📦' },
-  { id: 'cat-16', name: 'Cripto', type: 'investment', color: '#1F6FEB', icon: '₿' },
-  { id: 'cat-17', name: 'Outros investimentos', type: 'investment', color: '#1F6FEB', icon: '💎' }
-]
+const CATEGORY_TYPES = ['income', 'expense', 'investment']
+const CATEGORY_TYPE_COLORS = { income: '#3fb950', expense: '#f85149', investment: '#1f6feb' }
+const normalizeCategoryName = value => String(value ?? '').trim().replace(/\s+/g, ' ')
+const categoryNameKey = value => normalizeCategoryName(value).toLocaleLowerCase('pt-BR')
+class CategoryError extends Error {
+  constructor(field, message) { super(message); this.name = 'CategoryError'; this.field = field }
+}
 
-const defaultTransactions = [
-  { id: '1', description: 'Salário', amount: 3000, type: 'income', categoryId: 'cat-1', date: '2026-11-05', notes: '' },
-  { id: '2', description: 'Freelance', amount: 500, type: 'income', categoryId: 'cat-2', date: '2026-11-10', notes: '' },
-  { id: '3', description: 'Aluguel', amount: 1200, type: 'expense', categoryId: 'cat-5', date: '2026-11-10', notes: '' },
-  { id: '4', description: 'Internet', amount: 100, type: 'expense', categoryId: 'cat-7', date: '2026-11-12', notes: '' },
-  { id: '5', description: 'Tesouro Direto', amount: 500, type: 'investment', categoryId: 'cat-13', date: '2026-11-20', notes: '' }
-]
+function getCategoryUsage(categoryId) {
+  const countByCategory = key => getFromStorage(key).filter(item => item.categoryId === categoryId).length
 
-const defaultBudgets = [
-  { id: 'budget-1', monthYear: '2026-11', categoryId: 'cat-5', limit: 1500 },
-  { id: 'budget-2', monthYear: '2026-11', categoryId: 'cat-6', limit: 800 },
-  { id: 'budget-3', monthYear: '2026-11', categoryId: 'cat-7', limit: 400 }
-]
+  return {
+    transactions: countByCategory(STORAGE_KEYS.transactions),
+    budgets: countByCategory(STORAGE_KEYS.budgets),
+    goals: countByCategory(STORAGE_KEYS.goals),
+    recurringBills: countByCategory(STORAGE_KEYS.recurringBills)
+  }
+}
 
-const defaultGoals = [
-  { id: 'goal-1', name: 'Reserva de emergência', targetAmount: 10000, currentAmount: 3500, deadline: '2027-06-30', categoryId: 'cat-13' },
-  { id: 'goal-2', name: 'Viagem de férias', targetAmount: 5000, currentAmount: 1200, deadline: '2027-01-15', categoryId: 'cat-9' }
-]
+function hasCategoryUsage(usage) {
+  return Object.values(usage).some(count => count > 0)
+}
 
-const defaultInvestments = [
-  { id: 'inv-1', name: 'Tesouro Selic 2029', type: 'Renda Fixa', amount: 5000, institution: 'Tesouro Direto', date: '2026-01-15', notes: 'Título público atrelado à Selic' },
-  { id: 'inv-2', name: 'Fundo Imobiliário XPLG11', type: 'Fundos', amount: 3000, institution: 'XP Investimentos', date: '2026-03-10', notes: 'FII de logística' }
-]
+function validateCategoryInput(input, currentId = null) {
+  const name = normalizeCategoryName(input?.name)
+  if (!name) throw new CategoryError('name', 'Informe o nome da categoria')
 
-const defaultRecurringBills = [
-  { id: 'bill-1', description: 'Aluguel', amount: 1200, categoryId: 'cat-5', dueDay: 10, startDate: '2026-11-10', endDate: null, frequency: 'monthly', status: 'paid' },
-  { id: 'bill-2', description: 'Internet', amount: 100, categoryId: 'cat-7', dueDay: 20, startDate: '2026-11-20', endDate: null, frequency: 'monthly', status: 'pending' },
-  { id: 'bill-3', description: 'Netflix', amount: 39.90, categoryId: 'cat-10', dueDay: 25, startDate: '2026-11-25', endDate: null, frequency: 'monthly', status: 'pending' },
-  { id: 'bill-4', description: 'Energia elétrica', amount: 180, categoryId: 'cat-5', dueDay: 28, startDate: '2026-11-28', endDate: null, frequency: 'monthly', status: 'pending' }
-]
+  const type = input?.type
+  if (!CATEGORY_TYPES.includes(type)) throw new CategoryError('type', 'Selecione o tipo')
 
-function initializeStorage() {
-  if (!localStorage.getItem(STORAGE_KEYS.categories)) {
-    saveToStorage(STORAGE_KEYS.categories, defaultCategories)
+  const duplicate = getFromStorage(STORAGE_KEYS.categories).some(category =>
+    category.id !== currentId &&
+    category.type === type &&
+    categoryNameKey(category.name) === categoryNameKey(name)
+  )
+  if (duplicate) throw new CategoryError('name', 'Já existe uma categoria com este nome neste tipo')
+
+  return {
+    name,
+    type,
+    icon: input?.icon || 'CreditCard',
+    color: CATEGORY_TYPE_COLORS[type]
   }
-  if (!localStorage.getItem(STORAGE_KEYS.transactions)) {
-    saveToStorage(STORAGE_KEYS.transactions, defaultTransactions)
-  }
-  if (!localStorage.getItem(STORAGE_KEYS.budgets)) {
-    saveToStorage(STORAGE_KEYS.budgets, defaultBudgets)
-  }
-  if (!localStorage.getItem(STORAGE_KEYS.goals)) {
-    saveToStorage(STORAGE_KEYS.goals, defaultGoals)
-  }
-  if (!localStorage.getItem(STORAGE_KEYS.investments)) {
-    saveToStorage(STORAGE_KEYS.investments, defaultInvestments)
-  }
-  if (!localStorage.getItem(STORAGE_KEYS.recurringBills)) {
-    saveToStorage(STORAGE_KEYS.recurringBills, defaultRecurringBills)
-  }
+}
+
+function reassignCategoryRecords(key, sourceId, targetId) {
+  let count = 0
+  const items = getFromStorage(key).map(item => {
+    if (item.categoryId !== sourceId) return item
+    count++
+    return { ...item, categoryId: targetId }
+  })
+
+  if (count > 0) saveToStorage(key, items)
+  return count
+}
+
+function detachCategoryRecords(key, sourceId) {
+  let count = 0
+  const items = getFromStorage(key).map(item => {
+    if (item.categoryId !== sourceId) return item
+    count++
+    return { ...item, categoryId: null }
+  })
+  if (count > 0) saveToStorage(key, items)
+  return count
 }
 
 const RECURRING_FREQUENCIES = ['weekly', 'biweekly', 'monthly', 'quarterly', 'semiannual', 'yearly']
@@ -178,7 +174,8 @@ function addRecurringPeriod(date, frequency, preferredDay) {
 /**
  * Normalizes legacy and current recurring-bill records.
  * It fills missing dates from dueDay/dueDate, migrates the old bill-level
- * paid flag into paidOccurrences and guarantees a valid frequency.
+ * paid flag into paidOccurrences, guarantees a valid frequency and
+ * sanitizes per-occurrence amounts for fixed/variable bills.
  */
 function normalizeRecurringBill(bill) {
   const today = new Date()
@@ -212,6 +209,19 @@ function normalizeRecurringBill(bill) {
     legacyStatusMigrated = true
   }
 
+  // Contas antigas sem o campo são tratadas como valor fixo.
+  const amountMode = bill.amountMode === 'variable' ? 'variable' : 'fixed'
+  const occurrenceAmounts = {}
+  if (bill.occurrenceAmounts && typeof bill.occurrenceAmounts === 'object' && !Array.isArray(bill.occurrenceAmounts)) {
+    for (const [key, value] of Object.entries(bill.occurrenceAmounts)) {
+      const dateString = toDateOnlyString(key)
+      const amount = Number(value)
+      if (dateString && Number.isFinite(amount) && amount > 0) {
+        occurrenceAmounts[dateString] = amount
+      }
+    }
+  }
+
   return {
     ...bill,
     frequency,
@@ -219,9 +229,30 @@ function normalizeRecurringBill(bill) {
     startDate: toDateOnlyString(startDate),
     endDate: endDate ? toDateOnlyString(endDate) : null,
     paidOccurrences,
-    legacyStatusMigrated
+    legacyStatusMigrated,
+    amountMode,
+    occurrenceAmounts
   }
 }
+
+class RecurringBillError extends Error {
+  constructor(field, message) { super(message); this.name = 'RecurringBillError'; this.field = field }
+}
+
+/**
+ * Returns the amount that applies to one occurrence: the per-occurrence
+ * override, the bill's default amount, or the linked expense when it is paid.
+ */
+function getOccurrenceAmount(bill, dateString, linkedTransactions) {
+  if (bill.paidOccurrences.includes(dateString)) {
+    const linked = linkedTransactions.find(
+      t => t.recurringBillId === bill.id && t.recurringOccurrenceDate === dateString
+    )
+    if (linked) return linked.amount
+  }
+  return bill.occurrenceAmounts[dateString] ?? bill.amount
+}
+
 
 function generateBillOccurrences(bill, periodStart, periodEnd) {
   const normalizedBill = normalizeRecurringBill(bill)
@@ -237,6 +268,7 @@ function generateBillOccurrences(bill, periodStart, periodEnd) {
   const { frequency, dueDay } = normalizedBill
   const occurrences = []
   const seenDates = new Set()
+  const linkedTransactions = getFromStorage(STORAGE_KEYS.transactions)
   let currentDate
 
   if (DAYS_BY_FREQUENCY[frequency]) {
@@ -272,7 +304,8 @@ function generateBillOccurrences(bill, periodStart, periodEnd) {
         id: `${normalizedBill.id}-${dateString}`,
         billId: normalizedBill.id,
         description: normalizedBill.description,
-        amount: normalizedBill.amount,
+        amount: getOccurrenceAmount(normalizedBill, dateString, linkedTransactions),
+        amountMode: normalizedBill.amountMode,
         categoryId: normalizedBill.categoryId,
         dueDate: dateString,
         frequency,
@@ -287,23 +320,6 @@ function generateBillOccurrences(bill, periodStart, periodEnd) {
 
   return occurrences
 }
-
-function migrateRecurringBills() {
-  const storedBills = getFromStorage(STORAGE_KEYS.recurringBills)
-  if (!Array.isArray(storedBills) || storedBills.length === 0) return
-
-  let changed = false
-  const migratedBills = storedBills.map((bill) => {
-    const normalizedBill = normalizeRecurringBill(bill)
-    if (JSON.stringify(normalizedBill) !== JSON.stringify(bill)) changed = true
-    return normalizedBill
-  })
-
-  if (changed) saveToStorage(STORAGE_KEYS.recurringBills, migratedBills)
-}
-
-initializeStorage()
-migrateRecurringBills()
 
 export const dataService = {
   transactions: {
@@ -329,8 +345,31 @@ export const dataService = {
       return null
     },
     delete: (id) => {
-      const transactions = getFromStorage(STORAGE_KEYS.transactions).filter(t => t.id !== id)
-      saveToStorage(STORAGE_KEYS.transactions, transactions)
+      const transactions = getFromStorage(STORAGE_KEYS.transactions)
+      const transaction = transactions.find(t => t.id === id)
+      if (!transaction) return false
+
+      saveToStorage(
+        STORAGE_KEYS.transactions,
+        transactions.filter(t => t.id !== id)
+      )
+
+      if (transaction.recurringBillId && transaction.recurringOccurrenceDate) {
+        const bills = getFromStorage(STORAGE_KEYS.recurringBills)
+        const index = bills.findIndex(b => b.id === transaction.recurringBillId)
+        if (index !== -1) {
+          const bill = normalizeRecurringBill(bills[index])
+          const occurrenceDate = toDateOnlyString(transaction.recurringOccurrenceDate)
+          if (occurrenceDate && bill.paidOccurrences.includes(occurrenceDate)) {
+            bills[index] = {
+              ...bill,
+              paidOccurrences: bill.paidOccurrences.filter(date => date !== occurrenceDate)
+            }
+            saveToStorage(STORAGE_KEYS.recurringBills, bills)
+          }
+        }
+      }
+
       return true
     }
   },
@@ -339,26 +378,90 @@ export const dataService = {
     getAll: () => getFromStorage(STORAGE_KEYS.categories),
     getById: (id) => getFromStorage(STORAGE_KEYS.categories).find(c => c.id === id),
     getByType: (type) => getFromStorage(STORAGE_KEYS.categories).filter(c => c.type === type),
-    create: (category) => {
+    create: (input) => {
+      const validated = validateCategoryInput(input)
       const categories = getFromStorage(STORAGE_KEYS.categories)
-      const newCategory = { ...category, id: generateId() }
+      const newCategory = { ...validated, id: generateId() }
       saveToStorage(STORAGE_KEYS.categories, [...categories, newCategory])
       return newCategory
     },
-    update: (id, updates) => {
+    update: (id, input) => {
       const categories = getFromStorage(STORAGE_KEYS.categories)
       const index = categories.findIndex(c => c.id === id)
-      if (index !== -1) {
-        categories[index] = { ...categories[index], ...updates }
-        saveToStorage(STORAGE_KEYS.categories, categories)
-        return categories[index]
+      if (index === -1) return null
+
+      const existing = categories[index]
+      const validated = validateCategoryInput(input, id)
+
+      if (validated.type !== existing.type && hasCategoryUsage(getCategoryUsage(id))) {
+        throw new CategoryError('type', 'O tipo não pode ser alterado porque esta categoria possui vínculos.')
       }
-      return null
+
+      const updatedCategory = { ...existing, ...validated, id: existing.id }
+      categories[index] = updatedCategory
+      saveToStorage(STORAGE_KEYS.categories, categories)
+      return updatedCategory
     },
     delete: (id) => {
-      const categories = getFromStorage(STORAGE_KEYS.categories).filter(c => c.id !== id)
-      saveToStorage(STORAGE_KEYS.categories, categories)
+      const categories = getFromStorage(STORAGE_KEYS.categories)
+      if (!categories.some(c => c.id === id)) return false
+      detachCategoryRecords(STORAGE_KEYS.transactions, id)
+      detachCategoryRecords(STORAGE_KEYS.budgets, id)
+      detachCategoryRecords(STORAGE_KEYS.goals, id)
+      detachCategoryRecords(STORAGE_KEYS.recurringBills, id)
+      saveToStorage(STORAGE_KEYS.categories, categories.filter(c => c.id !== id))
       return true
+    },
+    getUsage: (id) => getCategoryUsage(id),
+    reassignAndDelete: (sourceId, targetId) => {
+      const categories = getFromStorage(STORAGE_KEYS.categories)
+      const category = categories.find(c => c.id === sourceId)
+      const target = categories.find(c => c.id === targetId)
+
+      if (!category) throw new CategoryError('target', 'Categoria de origem não encontrada')
+      if (!target) throw new CategoryError('target', 'Categoria de destino não encontrada')
+      if (sourceId === targetId) throw new CategoryError('target', 'Selecione uma categoria de destino diferente')
+      if (category.type !== target.type) {
+        throw new CategoryError('target', 'A categoria de destino deve ser do mesmo tipo')
+      }
+
+      const transactions = reassignCategoryRecords(STORAGE_KEYS.transactions, sourceId, targetId)
+      const goals = reassignCategoryRecords(STORAGE_KEYS.goals, sourceId, targetId)
+      const recurringBills = reassignCategoryRecords(STORAGE_KEYS.recurringBills, sourceId, targetId)
+
+      const storedBudgets = getFromStorage(STORAGE_KEYS.budgets)
+      const budgets = storedBudgets.filter(budget => budget.categoryId !== sourceId)
+      let budgetsCount = 0
+      let mergedBudgets = 0
+
+      storedBudgets
+        .filter(budget => budget.categoryId === sourceId)
+        .forEach(budget => {
+          budgetsCount++
+          const targetBudget = budgets.find(item =>
+            item.categoryId === targetId && item.monthYear === budget.monthYear
+          )
+
+          if (targetBudget) {
+            targetBudget.limit = (Number(targetBudget.limit) || 0) + (Number(budget.limit) || 0)
+            mergedBudgets++
+          } else {
+            budgets.push({ ...budget, categoryId: targetId })
+          }
+        })
+
+      saveToStorage(STORAGE_KEYS.budgets, budgets)
+      saveToStorage(STORAGE_KEYS.categories, categories.filter(c => c.id !== sourceId))
+
+      return {
+        category,
+        target,
+        transactions,
+        budgets: budgetsCount,
+        goals,
+        recurringBills,
+        mergedBudgets
+      }
     }
   },
 
@@ -506,7 +609,21 @@ export const dataService = {
       const bills = getFromStorage(STORAGE_KEYS.recurringBills)
       const index = bills.findIndex(b => b.id === id)
       if (index !== -1) {
-        const updatedBill = normalizeRecurringBill({ ...bills[index], ...updates })
+        const previousBill = normalizeRecurringBill(bills[index])
+        let updatedBill = normalizeRecurringBill({ ...bills[index], ...updates })
+
+        // Ao voltar para valor fixo, overrides de ocorrências não pagas deixam de fazer sentido;
+        // os pagos permanecem para preservar o histórico.
+        if (previousBill.amountMode === 'variable' && updatedBill.amountMode === 'fixed') {
+          const paidDates = new Set(updatedBill.paidOccurrences)
+          updatedBill = {
+            ...updatedBill,
+            occurrenceAmounts: Object.fromEntries(
+              Object.entries(updatedBill.occurrenceAmounts).filter(([date]) => paidDates.has(date))
+            )
+          }
+        }
+
         bills[index] = updatedBill
         saveToStorage(STORAGE_KEYS.recurringBills, bills)
         return updatedBill
@@ -520,6 +637,49 @@ export const dataService = {
       saveToStorage(STORAGE_KEYS.recurringBills, bills)
       return true
     },
+    // Edits the amount of a single occurrence of a variable bill. When the
+    // occurrence is already paid, the linked expense is updated in place.
+    setOccurrenceAmount: (billId, occurrenceDate, amount) => {
+      const bills = getFromStorage(STORAGE_KEYS.recurringBills)
+      const index = bills.findIndex(b => b.id === billId)
+      if (index === -1) return null
+
+      const bill = normalizeRecurringBill(bills[index])
+      if (bill.amountMode !== 'variable') {
+        throw new RecurringBillError('amountMode', 'Esta conta usa valor fixo; ative o valor variável para editar ocorrências.')
+      }
+
+      const dateString = toDateOnlyString(occurrenceDate)
+      const numericAmount = Number(amount)
+      if (!dateString || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+        throw new RecurringBillError('amount', 'Informe uma data e um valor válidos para a ocorrência.')
+      }
+
+      const roundedAmount = Math.round(numericAmount * 100) / 100
+      const updatedBill = {
+        ...bill,
+        occurrenceAmounts: { ...bill.occurrenceAmounts, [dateString]: roundedAmount }
+      }
+      bills[index] = updatedBill
+      saveToStorage(STORAGE_KEYS.recurringBills, bills)
+
+      let transaction = null
+      let transactionUpdated = false
+      if (bill.paidOccurrences.includes(dateString)) {
+        const transactions = getFromStorage(STORAGE_KEYS.transactions)
+        const transactionIndex = transactions.findIndex(
+          t => t.recurringBillId === bill.id && t.recurringOccurrenceDate === dateString
+        )
+        if (transactionIndex !== -1) {
+          transactions[transactionIndex] = { ...transactions[transactionIndex], amount: roundedAmount }
+          saveToStorage(STORAGE_KEYS.transactions, transactions)
+          transaction = transactions[transactionIndex]
+          transactionUpdated = true
+        }
+      }
+
+      return { bill: updatedBill, transaction, transactionUpdated }
+    },
     // Toggle paid status for a specific occurrence. The date is the stable key,
     // so repeated calls cannot create duplicate paid markers.
     toggleOccurrencePaid: (billId, occurrenceDate, paid) => {
@@ -529,7 +689,44 @@ export const dataService = {
 
       const bill = normalizeRecurringBill(bills[index])
       const dateString = toDateOnlyString(occurrenceDate)
-      if (!dateString) return bill
+      if (!dateString) return { bill, transaction: null, created: false, removed: false }
+
+      const transactions = getFromStorage(STORAGE_KEYS.transactions)
+      const matchesLink = t =>
+        t.recurringBillId === bill.id && t.recurringOccurrenceDate === dateString
+      const linkedTransaction = transactions.find(matchesLink)
+      const effectiveAmount = bill.occurrenceAmounts[dateString] ?? bill.amount
+      let transaction = null
+      let created = false
+      let removed = false
+
+      if (paid) {
+        if (linkedTransaction) {
+          transaction = linkedTransaction
+        } else {
+          transaction = {
+            id: generateId(),
+            description: bill.description,
+            amount: effectiveAmount,
+            type: 'expense',
+            categoryId: bill.categoryId || null,
+            date: dateString,
+            notes: '',
+            recurringBillId: bill.id,
+            recurringOccurrenceDate: dateString
+          }
+          // Persist the expense before the paid marker so a retry can reuse it.
+          saveToStorage(STORAGE_KEYS.transactions, [...transactions, transaction])
+          created = true
+        }
+      } else if (linkedTransaction) {
+        transaction = linkedTransaction
+        saveToStorage(
+          STORAGE_KEYS.transactions,
+          transactions.filter(t => !matchesLink(t))
+        )
+        removed = true
+      }
 
       const paidOccurrences = new Set(bill.paidOccurrences)
       if (paid) {
@@ -538,14 +735,21 @@ export const dataService = {
         paidOccurrences.delete(dateString)
       }
 
+      // Marcar captura o valor pago; desmarcar preserva o override para remarcar.
+      const occurrenceAmounts = { ...bill.occurrenceAmounts }
+      if (paid) {
+        occurrenceAmounts[dateString] = transaction ? transaction.amount : effectiveAmount
+      }
+
       const updatedBill = {
         ...bill,
+        occurrenceAmounts,
         paidOccurrences: [...paidOccurrences].sort()
       }
 
       bills[index] = updatedBill
       saveToStorage(STORAGE_KEYS.recurringBills, bills)
-      return updatedBill
+      return { bill: updatedBill, transaction, created, removed }
     }
   },
 
