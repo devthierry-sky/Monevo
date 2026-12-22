@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { dataService } from '../../services/dataService'
+import { getNextOccurrenceForBill, getUpcomingOccurrences } from '../../services/recurringOccurrences'
 import { formatCurrency, formatDate } from '../../utils/formatters'
 import {
   Button,
@@ -11,8 +12,11 @@ import {
   CardContent,
   Badge,
   StatusBadge,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../../components/common'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import '../../App.css'
 
 const FREQUENCIES = [
@@ -40,6 +44,13 @@ const AMOUNT_MODES = [
   { value: 'variable', label: 'Variável' }
 ]
 
+const EMPTY_DATA = {
+  bills: [],
+  categories: [],
+  nextOccurrences: {},
+  upcomingOccurrences: []
+}
+
 function getTodayString() {
   const today = new Date()
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
@@ -65,10 +76,32 @@ function createEmptyForm() {
 
 function RecurringBillsPage() {
   const { confirm, notify } = useFeedback()
-  const [bills, setBills] = useState([])
-  const [nextOccurrences, setNextOccurrences] = useState({})
-  const [upcomingOccurrences, setUpcomingOccurrences] = useState([])
-  const [categories, setCategories] = useState([])
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [bills, transactions, categories] = await Promise.all([
+      dataService.recurringBills.getAll({ signal }),
+      dataService.transactions.getAll({ signal }),
+      dataService.categories.getByType('expense', { signal })
+    ])
+
+    const monthStart = getMonthStartString()
+    const nextByBill = {}
+    bills.forEach(bill => {
+      // Start at the first day of the current month so an overdue occurrence is
+      // visible instead of silently jumping to next month.
+      nextByBill[bill.id] = getNextOccurrenceForBill(bill, transactions, monthStart)
+    })
+
+    return {
+      bills,
+      categories,
+      nextOccurrences: nextByBill,
+      upcomingOccurrences: getUpcomingOccurrences(bills, transactions, 60, monthStart)
+    }
+  }, [])
+  const bills = data?.bills ?? EMPTY_DATA.bills
+  const categories = data?.categories ?? EMPTY_DATA.categories
+  const nextOccurrences = data?.nextOccurrences ?? EMPTY_DATA.nextOccurrences
+  const upcomingOccurrences = data?.upcomingOccurrences ?? EMPTY_DATA.upcomingOccurrences
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingBill, setEditingBill] = useState(null)
   const [formData, setFormData] = useState(createEmptyForm())
@@ -77,27 +110,10 @@ function RecurringBillsPage() {
   const [occurrenceAmount, setOccurrenceAmount] = useState('')
   const [occurrenceError, setOccurrenceError] = useState('')
   const [isSavingAmount, setIsSavingAmount] = useState(false)
+  const [isSavingBill, setIsSavingBill] = useState(false)
+  const [busyOccurrence, setBusyOccurrence] = useState(null)
 
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const loadData = () => {
-    const allBills = dataService.recurringBills.getAll()
-    const monthStart = getMonthStartString()
-    const nextByBill = {}
-
-    allBills.forEach((bill) => {
-      // Start at the first day of the current month so an overdue occurrence is
-      // visible instead of silently jumping to next month.
-      nextByBill[bill.id] = dataService.recurringBills.getNextOccurrence(bill.id, monthStart)
-    })
-
-    setBills(allBills)
-    setNextOccurrences(nextByBill)
-    setUpcomingOccurrences(dataService.recurringBills.getUpcoming(60, monthStart))
-    setCategories(dataService.categories.getByType('expense'))
-  }
+  const loadData = reload
 
   const getCategory = (categoryId) => categories.find(c => c.id === categoryId)
 
@@ -162,9 +178,9 @@ function RecurringBillsPage() {
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    if (!validateForm()) return
+    if (!validateForm() || isSavingBill) return
 
     const anchor = new Date(`${formData.startDate}T00:00:00`)
     const dueDay = isDayBased ? Number(formData.dueDay) : anchor.getDate()
@@ -176,21 +192,27 @@ function RecurringBillsPage() {
       categoryId: formData.categoryId || null,
       dueDay,
       startDate: formData.startDate,
-      dueDate: formData.startDate,
       endDate: formData.endDate || null,
       frequency: formData.frequency
     }
 
-    if (editingBill) {
-      dataService.recurringBills.update(editingBill.id, billData)
-      notify('Conta recorrente atualizada. As ocorrências futuras já refletem a nova configuração.')
-    } else {
-      dataService.recurringBills.create(billData)
-      notify('Conta recorrente cadastrada com sucesso.')
-    }
+    setIsSavingBill(true)
+    try {
+      if (editingBill) {
+        await dataService.recurringBills.update(editingBill.id, billData)
+        notify('Conta recorrente atualizada. As ocorrências futuras já refletem a nova configuração.')
+      } else {
+        await dataService.recurringBills.create(billData)
+        notify('Conta recorrente cadastrada com sucesso.')
+      }
 
-    loadData()
-    handleCloseModal()
+      loadData()
+      handleCloseModal()
+    } catch (saveError) {
+      notify(saveError?.message || 'Não foi possível salvar a conta recorrente.', { tone: 'error' })
+    } finally {
+      setIsSavingBill(false)
+    }
   }
 
   const handleDelete = async (id) => {
@@ -208,39 +230,54 @@ function RecurringBillsPage() {
     })
 
     if (confirmed) {
-      dataService.recurringBills.delete(id)
-      notify('Conta recorrente excluída. As próximas ocorrências não serão mais geradas.', {
-        tone: 'info'
-      })
-      loadData()
+      try {
+        await dataService.recurringBills.delete(id)
+        notify('Conta recorrente excluída. As próximas ocorrências não serão mais geradas.', {
+          tone: 'info'
+        })
+        loadData()
+      } catch (deleteError) {
+        notify(deleteError?.message || 'Não foi possível excluir a conta recorrente.', { tone: 'error' })
+      }
     }
   }
 
-  const handleToggleOccurrence = (occurrence) => {
+  const handleToggleOccurrence = async (occurrence) => {
+    if (busyOccurrence) return
+
+    const key = `${occurrence.billId}-${occurrence.dueDate}`
     const willBePaid = occurrence.status !== 'paid'
-    const result = dataService.recurringBills.toggleOccurrencePaid(
-      occurrence.billId,
-      occurrence.dueDate,
-      willBePaid
-    )
+    setBusyOccurrence(key)
 
-    if (result) {
-      if (!willBePaid) {
-        notify('Pagamento desmarcado e despesa vinculada removida das movimentações.', {
-          tone: 'info'
-        })
-      } else if (result.created) {
-        notify('Pagamento registrado e despesa criada em Movimentações.', {
-          tone: 'success'
-        })
-      } else {
-        notify('Pagamento já estava registrado; nenhuma nova despesa foi criada.', {
-          tone: 'success'
-        })
+    try {
+      const result = await dataService.recurringBills.toggleOccurrencePaid(
+        occurrence.billId,
+        occurrence.dueDate,
+        willBePaid
+      )
+
+      if (result) {
+        if (!willBePaid) {
+          notify(result.message || 'Pagamento desmarcado.', {
+            tone: 'info'
+          })
+        } else if (result.created) {
+          notify('Pagamento registrado e despesa criada em Movimentações.', {
+            tone: 'success'
+          })
+        } else {
+          notify('Pagamento já estava registrado; nenhuma nova despesa foi criada.', {
+            tone: 'success'
+          })
+        }
       }
-    }
 
-    loadData()
+      loadData()
+    } catch (toggleError) {
+      notify(toggleError?.message || 'Não foi possível atualizar o pagamento.', { tone: 'error' })
+    } finally {
+      setBusyOccurrence(null)
+    }
   }
 
   const handleToggleNext = (bill) => {
@@ -282,7 +319,7 @@ function RecurringBillsPage() {
 
     setIsSavingAmount(true)
     try {
-      const result = dataService.recurringBills.setOccurrenceAmount(
+      const result = await dataService.recurringBills.setOccurrenceAmount(
         editingOccurrence.billId,
         editingOccurrence.dueDate,
         numericAmount
@@ -322,7 +359,11 @@ function RecurringBillsPage() {
         </div>
       </header>
 
-      {bills.length === 0 ? (
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
+      {loading && !data ? (
+        <LoadingState />
+      ) : bills.length === 0 ? (
         <Card className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <CalendarClock size={28} strokeWidth={1.5} />
@@ -393,6 +434,7 @@ function RecurringBillsPage() {
                           variant={nextOccurrence.status === 'paid' ? 'secondary' : 'success'}
                           size="sm"
                           onClick={() => handleToggleNext(bill)}
+                          disabled={Boolean(busyOccurrence)}
                         >
                           {nextOccurrence.status === 'paid' ? 'Desmarcar pagamento' : 'Marcar como pago'}
                         </Button>
@@ -470,6 +512,7 @@ function RecurringBillsPage() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => handleToggleOccurrence(occurrence)}
+                                disabled={Boolean(busyOccurrence)}
                               >
                                 {occurrence.status === 'paid' ? 'Desmarcar' : 'Marcar pago'}
                               </Button>
@@ -588,7 +631,7 @@ function RecurringBillsPage() {
             <Button variant="secondary" type="button" onClick={handleCloseModal}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
+            <Button variant="primary" type="submit" loading={isSavingBill}>
               {editingBill ? 'Salvar alterações' : 'Cadastrar conta'}
             </Button>
           </div>

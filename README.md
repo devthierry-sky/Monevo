@@ -184,11 +184,17 @@ Monevo/
 
 ### Estado atual da arquitetura
 
-O frontend utiliza atualmente o `localStorage` para persistência local dos dados no navegador.
+O frontend consome a API REST do backend, e o PostgreSQL é a fonte autoritativa dos dados financeiros (movimentações, categorias, orçamentos, metas, investimentos e contas recorrentes).
 
-O backend já possui uma estrutura inicial desenvolvida com Node.js, Express, Prisma e PostgreSQL. Entretanto, a integração completa entre frontend e backend ainda está pendente.
+O `localStorage` é usado apenas para:
 
-A próxima etapa do projeto consiste em conectar as aplicações e estabelecer a persistência centralizada no PostgreSQL.
+- preferências de interface (limite mensal padrão, ocultar valores);
+- cache de cotações/CDI de serviços externos;
+- a cópia legada dos dados financeiros, mantida até que o usuário conclua e reconcilie a migração em Configurações.
+
+A migração dos dados locais é explícita, idempotente e não apaga a cópia local antes da reconciliação. Backup, importação, restauração e reset operam no servidor por meio das rotas `/api/maintenance`.
+
+A API roda por padrão em `127.0.0.1:3001` (configurável por `HOST`/`PORT`). As rotas administrativas exigem o header `X-Monevo-Admin: true` e origem loopback. A documentação técnica completa (arquitetura, fluxos de migração/backup, endpoints administrativos, riscos de segurança e comandos) está em [`docs/arquitetura-e-operacoes.md`](docs/arquitetura-e-operacoes.md).
 
 ## Interface e identidade visual
 
@@ -208,91 +214,98 @@ Principais características:
 
 ### Pré-requisitos
 
-- [Node.js](https://nodejs.org/)
+- Node.js (o projeto foi validado com Node 24)
 - npm
-- [Git](https://git-scm.com/)
-- PostgreSQL (necessário para trabalhar com o backend)
+- Git
+- PostgreSQL em execução
 
-### 1. Clonar o repositório
+### 1. Clonar e instalar
 
 ```bash
 git clone <URL_DO_REPOSITORIO>
 cd Monevo
+npm run install:all
 ```
 
-### 2. Executar o Front-End
+### 2. Configurar o ambiente
 
-Entre na pasta do frontend:
+- `backend/.env`: defina `DATABASE_URL` (obrigatório). Opcionais: `PORT`, `HOST`, `CORS_ORIGINS`, `MAINTENANCE_ALLOW_REMOTE`.
+- `frontend/.env`: opcional, `VITE_API_URL=http://localhost:3001/api`.
+
+Arquivos `.env` não devem ser versionados.
+
+### 3. Preparar o banco
 
 ```bash
-cd frontend
+npm run db:migrate
 ```
 
-Instale as dependências:
+### 4. Iniciar
 
-```bash
-npm install
-```
-
-Inicie o servidor de desenvolvimento:
-
-```bash
-npm run dev
-```
-
-Por padrão, o Vite disponibiliza a aplicação em:
-
-```text
-http://localhost:5173
-```
-
-### 3. Executar o Back-End
-
-Em outro terminal, na raiz do projeto:
-
-```bash
-cd backend
-```
-
-Instale as dependências:
-
-```bash
-npm install
-```
-
-Configure as variáveis de ambiente necessárias no arquivo `.env`, incluindo a conexão com o PostgreSQL.
-
-Inicie o servidor:
+Na raiz:
 
 ```bash
 npm run dev
 ```
 
-A API utiliza a porta configurada no projeto, atualmente `3001`.
+No Windows (PowerShell), o mesmo comando:
 
-> A execução independente do frontend e do backend não significa que a integração entre eles esteja concluída.
+```powershell
+npm run dev
+```
+
+O comando inicia backend e frontend juntos, exibe os endereços (`http://localhost:5173` e `http://127.0.0.1:3001/api`), avisa se o PostgreSQL estiver indisponível e encerra ambos com `Ctrl+C`.
+
+Alternativa manual (dois terminais):
+
+```bash
+cd backend && npm run dev
+cd frontend && npm run dev
+```
+
+### Backup e restauração
+
+Em Configurações:
+
+- **Exportar dados:** baixa um JSON com todas as entidades do servidor e as preferências locais.
+- **Importar dados:** mescla um backup ao servidor (idempotente).
+- **Restaurar:** substitui todos os dados; exige digitar `SUBSTITUIR` e permite baixar o backup atual antes.
+- **Apagar tudo:** reset explícito do servidor, com confirmação.
+
+A cópia legada no `localStorage` nunca é apagada automaticamente.
 
 ## Testes e qualidade
 
-O projeto utiliza verificações para reduzir erros e preservar o funcionamento das funcionalidades durante o desenvolvimento.
-
-No frontend, os comandos disponíveis incluem:
+Na raiz:
 
 ```bash
-npm test
-```
-
-```bash
+npm test   # frontend + backend
 npm run lint
+npm run build
 ```
 
+Ou individualmente:
+
 ```bash
+cd frontend
+npm test
+npm run lint
 npm run build
+
+cd ../backend
+npm test
 ```
 
 - **Testes:** verificam comportamentos e regras da aplicação.
 - **Lint:** identifica problemas e inconsistências no código.
 - **Build:** verifica a compilação da aplicação para produção.
+- **Testes de integração do backend:** exercitam as regras de domínio e a importação contra o PostgreSQL configurado, criando e removendo apenas registros descartáveis. Os fluxos destrutivos de `replace`/`reset` são testados dentro de transações revertidas.
+
+O smoke test opcional frontend → backend (requer a API em execução) fica em `frontend/tests/integration/backend-smoke.mjs` e roda a partir de `frontend/`:
+
+```bash
+node tests/integration/backend-smoke.mjs
+```
 
 ## Objetivos de desenvolvimento
 
@@ -321,20 +334,18 @@ O desenvolvimento segue uma evolução incremental, com foco na conclusão da ar
 - [x] Contas recorrentes com valores variáveis.
 - [x] Exportação de relatórios em Excel.
 - [x] Estrutura inicial do Back-End.
-- [ ] Integração entre Front-End e Back-End.
-- [ ] Persistência centralizada no PostgreSQL.
+- [x] Integração entre Front-End e Back-End.
+- [x] Persistência centralizada no PostgreSQL.
 - [ ] Implementação de autenticação.
-- [ ] Validação e tratamento de dados na API.
-- [ ] Testes de integração.
+- [x] Validação e tratamento de dados na API.
+- [x] Testes de integração.
 - [ ] Melhorias contínuas de segurança e desempenho.
 
 ## Status
 
-**Em desenvolvimento ativo.**
+**Versão estável para uso pessoal local.**
 
-O Monevo está evoluindo de uma aplicação inicialmente focada na interface para uma solução Full Stack, com separação de responsabilidades entre cliente, servidor e banco de dados.
-
-Cada etapa é desenvolvida e validada gradualmente, buscando construir uma aplicação organizada, consistente e funcional.
+O frontend e o backend estão integrados, o PostgreSQL é a fonte dos dados financeiros e os fluxos principais estão implementados e testados. A autenticação multiusuário permanece como evolução futura; por padrão a API escuta apenas em `127.0.0.1`.
 
 ---
 

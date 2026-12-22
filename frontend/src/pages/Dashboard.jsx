@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { CalendarDays, Eye, EyeOff, HelpCircle } from 'lucide-react'
 import { dataService } from '../services/dataService'
+import { getUpcomingOccurrences } from '../services/recurringOccurrences'
 import { formatCurrency, getCurrentMonthYear } from '../utils/formatters'
 import StatCard from '../components/dashboard/StatCard'
 import RecurringBills from '../components/recurring-bills/RecurringBills'
 import BudgetProgress from '../components/dashboard/BudgetProgress'
 import ExpenseChart from '../components/dashboard/ExpenseChart'
-import { Button, useFeedback, HelpModal } from '../components/common'
+import { Button, useFeedback, HelpModal, LoadingState, ErrorState } from '../components/common'
 import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
 import { useValueVisibility, maskValue } from '../context/ValueVisibilityContext'
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
+import { useAsyncData } from '../hooks/useAsyncData'
 import '../App.css'
 
 const MESES = [
@@ -19,6 +21,8 @@ const MESES = [
   'Outubro', 'Novembro', 'Dezembro'
 ]
 
+const EMPTY_DATA = { transactions: [], budgets: [], categories: [], bills: [] }
+
 function Dashboard({ onNavigate }) {
   const { notify } = useFeedback()
   const { hideValues, toggleHideValues } = useValueVisibility()
@@ -27,7 +31,6 @@ function Dashboard({ onNavigate }) {
   const [anoVisivel, setAnoVisivel] = useState(
     Number(mesSelecionado.split('-')[0])
   )
-  const [dataVersion, setDataVersion] = useState(0)
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
 
@@ -44,15 +47,22 @@ function Dashboard({ onNavigate }) {
     onToggleHelp: () => setIsHelpOpen(true),
   })
 
-  const snapshot = useMemo(() => ({
-    version: dataVersion,
-    transactions: dataService.transactions.getAll(),
-    budgets: dataService.budgets.getAll(),
-    categories: dataService.categories.getAll()
-  }), [dataVersion])
-  const { transactions, budgets, categories } = snapshot
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [transactions, budgets, categories, bills] = await Promise.all([
+      dataService.transactions.getAll({ signal }),
+      dataService.budgets.getAll({ signal }),
+      dataService.categories.getAll({ signal }),
+      dataService.recurringBills.getAll({ signal })
+    ])
+    return { transactions, budgets, categories, bills }
+  }, [])
 
-  const refreshData = () => setDataVersion(version => version + 1)
+  const transactions = data?.transactions ?? EMPTY_DATA.transactions
+  const budgets = data?.budgets ?? EMPTY_DATA.budgets
+  const categories = data?.categories ?? EMPTY_DATA.categories
+  const bills = data?.bills ?? EMPTY_DATA.bills
+
+  const refreshData = reload
 
   const transactionsOfMonth = useMemo(() => {
     return transactions.filter((transaction) => {
@@ -126,15 +136,22 @@ function Dashboard({ onNavigate }) {
   const totalBudgetSpent = budgetProgress.reduce((sum, b) => sum + b.spent, 0)
 
   // Calculate reference date for the selected month
-  const [refYear, refMonth] = mesSelecionado.split('-').map(Number)
-  const referenceDate = new Date(refYear, refMonth - 1, 1)
-  const monthEndDate = new Date(refYear, refMonth, 0) // Last day of selected month
+  const { referenceDate, monthEndDate } = useMemo(() => {
+    const [refYear, refMonth] = mesSelecionado.split('-').map(Number)
+    return {
+      referenceDate: new Date(refYear, refMonth - 1, 1),
+      monthEndDate: new Date(refYear, refMonth, 0) // Last day of selected month
+    }
+  }, [mesSelecionado])
 
-  const upcomingBills = dataService.recurringBills.getUpcoming(60, referenceDate)
-    .filter(bill => {
-      const billDate = new Date(`${bill.dueDate}T00:00:00`)
-      return billDate <= monthEndDate
-    })
+  const upcomingBills = useMemo(
+    () => getUpcomingOccurrences(bills, transactions, 60, referenceDate)
+      .filter(bill => {
+        const billDate = new Date(`${bill.dueDate}T00:00:00`)
+        return billDate <= monthEndDate
+      }),
+    [bills, transactions, referenceDate, monthEndDate]
+  )
 
   const stats = [
     {
@@ -302,47 +319,54 @@ function Dashboard({ onNavigate }) {
         </div>
       </div>
 
-      <section className="cards-container" aria-label="Indicadores financeiros">
-        {stats.map((stat) => (
-          <StatCard
-            key={stat.id}
-            title={stat.title}
-            value={stat.value}
-            type={stat.type}
-          />
-        ))}
-      </section>
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+      {!error && loading && !data && <LoadingState />}
 
-      <section className="section" aria-labelledby="budget-title">
-        <div className="section-header">
-          <h2 id="budget-title" className="section-title">Resumo do orçamento</h2>
-        </div>
-        <BudgetProgress
-          budgets={budgetProgress}
-          totalLimit={totalBudgetLimit}
-          totalSpent={totalBudgetSpent}
-          currencyFormatter={formatCurrency}
-        />
-      </section>
+      {data && (
+        <>
+          <section className="cards-container" aria-label="Indicadores financeiros">
+            {stats.map((stat) => (
+              <StatCard
+                key={stat.id}
+                title={stat.title}
+                value={stat.value}
+                type={stat.type}
+              />
+            ))}
+          </section>
 
-      <section className="section" aria-labelledby="expenses-title">
-        <div className="section-header">
-          <h2 id="expenses-title" className="section-title">Distribuição de despesas</h2>
-        </div>
-        <ExpenseChart
-          expenses={monthlyExpenses}
-          categories={categories}
-          currencyFormatter={formatCurrency}
-        />
-      </section>
+          <section className="section" aria-labelledby="budget-title">
+            <div className="section-header">
+              <h2 id="budget-title" className="section-title">Resumo do orçamento</h2>
+            </div>
+            <BudgetProgress
+              budgets={budgetProgress}
+              totalLimit={totalBudgetLimit}
+              totalSpent={totalBudgetSpent}
+              currencyFormatter={formatCurrency}
+            />
+          </section>
 
-      <section className="section" aria-labelledby="bills-title">
-        <RecurringBills
-          bills={upcomingBills}
-          currencyFormatter={formatCurrency}
-          onManage={() => onNavigate?.('recurring-bills')}
-        />
-      </section>
+          <section className="section" aria-labelledby="expenses-title">
+            <div className="section-header">
+              <h2 id="expenses-title" className="section-title">Distribuição de despesas</h2>
+            </div>
+            <ExpenseChart
+              expenses={monthlyExpenses}
+              categories={categories}
+              currencyFormatter={formatCurrency}
+            />
+          </section>
+
+          <section className="section" aria-labelledby="bills-title">
+            <RecurringBills
+              bills={upcomingBills}
+              currencyFormatter={formatCurrency}
+              onManage={() => onNavigate?.('recurring-bills')}
+            />
+          </section>
+        </>
+      )}
 
       <TransactionFormModal
         key={isTransactionModalOpen ? 'open' : 'closed'}

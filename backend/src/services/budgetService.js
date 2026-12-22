@@ -57,8 +57,27 @@ async function validateExpenseCategory(categoryId) {
   }
 }
 
+async function assertNoDuplicate(monthYear, categoryId, excludeId = null) {
+  if (!categoryId) return
+
+  const existing = await prisma.budget.findFirst({
+    where: {
+      monthYear,
+      categoryId,
+      ...(excludeId ? { id: { not: excludeId } } : {})
+    }
+  })
+
+  if (existing) {
+    const error = new Error('Já existe um orçamento para esta categoria neste mês.')
+    error.code = 'BUDGET_CONFLICT'
+    throw error
+  }
+}
+
 export async function createBudget(data) {
   await validateExpenseCategory(data.categoryId)
+  await assertNoDuplicate(data.monthYear, data.categoryId)
 
   const budget = await prisma.budget.create({
     data: {
@@ -73,6 +92,7 @@ export async function createBudget(data) {
 
 export async function updateBudget(id, data) {
   await validateExpenseCategory(data.categoryId)
+  await assertNoDuplicate(data.monthYear, data.categoryId, id)
 
   const budget = await prisma.budget.update({
     where: { id },

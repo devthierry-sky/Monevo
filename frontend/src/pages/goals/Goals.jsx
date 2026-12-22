@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { Target } from 'lucide-react'
 import { dataService } from '../../services/dataService'
 import { formatCurrency, formatDate } from '../../utils/formatters'
@@ -10,14 +10,26 @@ import {
   Card,
   CardContent,
   Badge,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../../components/common'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import '../../App.css'
 
+const EMPTY_DATA = { goals: [], categories: [] }
+
 function Goals() {
-  const { confirm } = useFeedback()
-  const [goals, setGoals] = useState([])
-  const [categories, setCategories] = useState([])
+  const { confirm, notify } = useFeedback()
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [goals, categories] = await Promise.all([
+      dataService.goals.getAll({ signal }),
+      dataService.categories.getAll({ signal })
+    ])
+    return { goals, categories }
+  }, [])
+  const goals = data?.goals ?? EMPTY_DATA.goals
+  const categories = data?.categories ?? EMPTY_DATA.categories
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingGoal, setEditingGoal] = useState(null)
   const [formData, setFormData] = useState({
@@ -28,15 +40,9 @@ function Goals() {
     categoryId: ''
   })
   const [errors, setErrors] = useState({})
+  const [isSaving, setIsSaving] = useState(false)
 
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const loadData = () => {
-    setGoals(dataService.goals.getAll())
-    setCategories(dataService.categories.getAll())
-  }
+  const loadData = reload
 
   const goalsWithProgress = useMemo(() => {
     return dataService.calculations.getGoalProgress(goals)
@@ -94,9 +100,9 @@ function Goals() {
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!validateForm()) return
+    if (!validateForm() || isSaving) return
 
     const goalData = {
       name: formData.name.trim(),
@@ -106,14 +112,21 @@ function Goals() {
       categoryId: formData.categoryId || null
     }
 
-    if (editingGoal) {
-      dataService.goals.update(editingGoal.id, goalData)
-    } else {
-      dataService.goals.create(goalData)
-    }
+    setIsSaving(true)
+    try {
+      if (editingGoal) {
+        await dataService.goals.update(editingGoal.id, goalData)
+      } else {
+        await dataService.goals.create(goalData)
+      }
 
-    loadData()
-    handleCloseModal()
+      loadData()
+      handleCloseModal()
+    } catch (saveError) {
+      notify(saveError?.message || 'Não foi possível salvar a meta.', { tone: 'error' })
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const handleDelete = async (id) => {
@@ -126,8 +139,12 @@ function Goals() {
     })
 
     if (confirmed) {
-      dataService.goals.delete(id)
-      loadData()
+      try {
+        await dataService.goals.delete(id)
+        loadData()
+      } catch (deleteError) {
+        notify(deleteError?.message || 'Não foi possível excluir a meta.', { tone: 'error' })
+      }
     }
   }
 
@@ -157,27 +174,33 @@ function Goals() {
         </div>
       </header>
 
-      <div className="summary-grid">
-        <Card className="summary-card balance">
-          <p className="summary-card-label">Progresso geral</p>
-          <p className="summary-card-value">{overallProgress}%</p>
-        </Card>
-        <Card className="summary-card income">
-          <p className="summary-card-label">Metas concluídas</p>
-          <p className="summary-card-value">{completedGoals} / {goalsWithProgress.length}</p>
-        </Card>
-        <Card className="summary-card investment">
-          <p className="summary-card-label">Total alvo</p>
-          <p className="summary-card-value">{formatCurrency(totalTarget)}</p>
-        </Card>
-      </div>
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
+      {data && (
+        <div className="summary-grid">
+          <Card className="summary-card balance">
+            <p className="summary-card-label">Progresso geral</p>
+            <p className="summary-card-value">{overallProgress}%</p>
+          </Card>
+          <Card className="summary-card income">
+            <p className="summary-card-label">Metas concluídas</p>
+            <p className="summary-card-value">{completedGoals} / {goalsWithProgress.length}</p>
+          </Card>
+          <Card className="summary-card investment">
+            <p className="summary-card-label">Total alvo</p>
+            <p className="summary-card-value">{formatCurrency(totalTarget)}</p>
+          </Card>
+        </div>
+      )}
 
       <section className="section">
         <div className="section-header">
           <h2 className="section-title">Suas metas</h2>
         </div>
 
-        {goalsWithProgress.length === 0 ? (
+        {loading && !data ? (
+          <LoadingState />
+        ) : goalsWithProgress.length === 0 ? (
           <Card className="empty-state">
             <div className="empty-state-icon" aria-hidden="true">
               <Target size={28} strokeWidth={1.5} />
@@ -314,7 +337,7 @@ function Goals() {
             <Button variant="secondary" type="button" onClick={handleCloseModal}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
+            <Button variant="primary" type="submit" loading={isSaving}>
               {editingGoal ? 'Salvar alterações' : 'Criar meta'}
             </Button>
           </div>

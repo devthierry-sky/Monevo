@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { Wallet } from 'lucide-react'
 import { dataService } from '../../services/dataService'
+import { readPreferences } from '../../services/preferences'
 import { formatCurrency, getCurrentMonthYear, formatMonthYear } from '../../utils/formatters'
 import {
   Button,
@@ -10,30 +11,36 @@ import {
   Card,
   CardContent,
   Badge,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../../components/common'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import '../../App.css'
 
+const EMPTY_DATA = { budgets: [], categories: [], transactions: [] }
+
 function Budgets({ onNavigate }) {
-  const { confirm } = useFeedback()
+  const { confirm, notify } = useFeedback()
   const [monthYear, setMonthYear] = useState(getCurrentMonthYear())
-  const [budgets, setBudgets] = useState([])
-  const [categories, setCategories] = useState([])
-  const [transactions, setTransactions] = useState([])
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [budgets, categories, transactions] = await Promise.all([
+      dataService.budgets.getByMonthYear(monthYear, { signal }),
+      dataService.categories.getByType('expense', { signal }),
+      dataService.transactions.getByMonthYear(monthYear, { signal })
+    ])
+    return { budgets, categories, transactions }
+  }, [monthYear], { resetOnLoad: true })
+  const budgets = data?.budgets ?? EMPTY_DATA.budgets
+  const categories = data?.categories ?? EMPTY_DATA.categories
+  const transactions = data?.transactions ?? EMPTY_DATA.transactions
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingBudget, setEditingBudget] = useState(null)
   const [formData, setFormData] = useState({ categoryId: '', limit: '' })
   const [errors, setErrors] = useState({})
+  const [isSaving, setIsSaving] = useState(false)
 
-  useEffect(() => {
-    loadData()
-  }, [monthYear])
-
-  const loadData = () => {
-    setBudgets(dataService.budgets.getByMonthYear(monthYear))
-    setCategories(dataService.categories.getByType('expense'))
-    setTransactions(dataService.transactions.getByMonthYear(monthYear))
-  }
+  const loadData = reload
 
   const budgetProgress = useMemo(() => {
     return dataService.calculations.getBudgetProgress(budgets, transactions, categories)
@@ -49,7 +56,11 @@ function Budgets({ onNavigate }) {
       setFormData({ categoryId: budget.categoryId, limit: String(budget.limit) })
     } else {
       setEditingBudget(null)
-      setFormData({ categoryId: '', limit: '' })
+      const monthlyLimit = Number(readPreferences().monthlyLimit)
+      setFormData({
+        categoryId: '',
+        limit: Number.isFinite(monthlyLimit) && monthlyLimit > 0 ? String(monthlyLimit) : ''
+      })
     }
     setErrors({})
     setIsModalOpen(true)
@@ -68,15 +79,19 @@ function Budgets({ onNavigate }) {
       newErrors.categoryId = categories.length === 0
         ? 'Crie uma categoria de despesa antes de definir um orçamento.'
         : 'Selecione uma categoria'
+    } else if (budgets.some(budget =>
+      budget.id !== editingBudget?.id && budget.categoryId === formData.categoryId
+    )) {
+      newErrors.categoryId = 'Já existe um orçamento para esta categoria neste mês'
     }
     if (!formData.limit || Number(formData.limit) <= 0) newErrors.limit = 'Informe um valor válido'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!validateForm()) return
+    if (!validateForm() || isSaving) return
 
     const budgetData = {
       monthYear,
@@ -84,14 +99,21 @@ function Budgets({ onNavigate }) {
       limit: Number(formData.limit)
     }
 
-    if (editingBudget) {
-      dataService.budgets.update(editingBudget.id, budgetData)
-    } else {
-      dataService.budgets.create(budgetData)
-    }
+    setIsSaving(true)
+    try {
+      if (editingBudget) {
+        await dataService.budgets.update(editingBudget.id, budgetData)
+      } else {
+        await dataService.budgets.create(budgetData)
+      }
 
-    loadData()
-    handleCloseModal()
+      loadData()
+      handleCloseModal()
+    } catch (saveError) {
+      notify(saveError?.message || 'Não foi possível salvar o orçamento.', { tone: 'error' })
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const handleDelete = async (id) => {
@@ -104,8 +126,12 @@ function Budgets({ onNavigate }) {
     })
 
     if (confirmed) {
-      dataService.budgets.delete(id)
-      loadData()
+      try {
+        await dataService.budgets.delete(id)
+        loadData()
+      } catch (deleteError) {
+        notify(deleteError?.message || 'Não foi possível excluir o orçamento.', { tone: 'error' })
+      }
     }
   }
 
@@ -148,27 +174,33 @@ function Budgets({ onNavigate }) {
         </div>
       </header>
 
-      <div className="summary-grid">
-        <Card className="summary-card balance">
-          <p className="summary-card-label">Total orçado</p>
-          <p className="summary-card-value">{formatCurrency(totalBudget)}</p>
-        </Card>
-        <Card className="summary-card expense">
-          <p className="summary-card-label">Total gasto</p>
-          <p className="summary-card-value">{formatCurrency(totalSpent)}</p>
-        </Card>
-        <Card className="summary-card income">
-          <p className="summary-card-label">Disponível</p>
-          <p className="summary-card-value">{formatCurrency(totalRemaining)}</p>
-        </Card>
-      </div>
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
+      {data && (
+        <div className="summary-grid">
+          <Card className="summary-card balance">
+            <p className="summary-card-label">Total orçado</p>
+            <p className="summary-card-value">{formatCurrency(totalBudget)}</p>
+          </Card>
+          <Card className="summary-card expense">
+            <p className="summary-card-label">Total gasto</p>
+            <p className="summary-card-value">{formatCurrency(totalSpent)}</p>
+          </Card>
+          <Card className="summary-card income">
+            <p className="summary-card-label">Disponível</p>
+            <p className="summary-card-value">{formatCurrency(totalRemaining)}</p>
+          </Card>
+        </div>
+      )}
 
       <section className="section">
         <div className="section-header">
           <h2 className="section-title">Orçamentos por categoria</h2>
         </div>
 
-        {budgetProgress.length === 0 ? (
+        {loading && !data ? (
+          <LoadingState />
+        ) : budgetProgress.length === 0 ? (
           <Card className="empty-state">
             <div className="empty-state-icon" aria-hidden="true">
               <Wallet size={28} strokeWidth={1.5} />
@@ -290,7 +322,7 @@ function Budgets({ onNavigate }) {
             <Button variant="secondary" type="button" onClick={handleCloseModal}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
+            <Button variant="primary" type="submit" loading={isSaving}>
               {editingBudget ? 'Salvar alterações' : 'Criar orçamento'}
             </Button>
           </div>

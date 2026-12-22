@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { dataService } from '../../services/dataService'
 import { formatCurrency } from '../../utils/formatters'
 import {
@@ -11,8 +11,11 @@ import {
   TypeBadge,
   Tooltip,
   Select,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../../components/common'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import { 
   DollarSign, 
   Monitor, 
@@ -93,6 +96,14 @@ const TYPE_COLORS = {
   investment: '#1f6feb'
 }
 
+const EMPTY_DATA = {
+  categories: [],
+  transactions: [],
+  budgets: [],
+  goals: [],
+  recurringBills: []
+}
+
 const TYPE_LABELS = {
   income: 'Receitas',
   expense: 'Despesas',
@@ -124,11 +135,21 @@ const DEFAULT_ICONS = [
 
 function Categories() {
   const { confirm, notify } = useFeedback()
-  const [categories, setCategories] = useState([])
-  const [transactions, setTransactions] = useState([])
-  const [budgets, setBudgets] = useState([])
-  const [goals, setGoals] = useState([])
-  const [recurringBills, setRecurringBills] = useState([])
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [categories, transactions, budgets, goals, recurringBills] = await Promise.all([
+      dataService.categories.getAll({ signal }),
+      dataService.transactions.getAll({ signal }),
+      dataService.budgets.getAll({ signal }),
+      dataService.goals.getAll({ signal }),
+      dataService.recurringBills.getAll({ signal })
+    ])
+    return { categories, transactions, budgets, goals, recurringBills }
+  }, [])
+  const categories = data?.categories ?? EMPTY_DATA.categories
+  const transactions = data?.transactions ?? EMPTY_DATA.transactions
+  const budgets = data?.budgets ?? EMPTY_DATA.budgets
+  const goals = data?.goals ?? EMPTY_DATA.goals
+  const recurringBills = data?.recurringBills ?? EMPTY_DATA.recurringBills
   const [activeTab, setActiveTab] = useState('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState(null)
@@ -142,18 +163,9 @@ function Categories() {
   const [reassignTargetId, setReassignTargetId] = useState('')
   const [reassignError, setReassignError] = useState('')
   const [isReassigning, setIsReassigning] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
 
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const loadData = () => {
-    setCategories(dataService.categories.getAll())
-    setTransactions(dataService.transactions.getAll())
-    setBudgets(dataService.budgets.getAll())
-    setGoals(dataService.goals.getAll())
-    setRecurringBills(dataService.recurringBills.getAll())
-  }
+  const loadData = reload
 
   const categoriesWithUsage = useMemo(() => {
     return categories.map(cat => {
@@ -245,9 +257,9 @@ function Categories() {
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!validateForm()) return
+    if (!validateForm() || isSaving) return
 
     const categoryData = {
       name: formData.name,
@@ -256,12 +268,14 @@ function Categories() {
       icon: formData.icon
     }
 
+    setIsSaving(true)
+
     try {
       if (editingCategory) {
-        dataService.categories.update(editingCategory.id, categoryData)
+        await dataService.categories.update(editingCategory.id, categoryData)
         notify('Categoria atualizada com sucesso.')
       } else {
-        dataService.categories.create(categoryData)
+        await dataService.categories.create(categoryData)
         notify('Categoria criada com sucesso.')
       }
 
@@ -274,6 +288,8 @@ function Categories() {
       }
 
       notify(error?.message || 'Não foi possível salvar a categoria.', { tone: 'error' })
+    } finally {
+      setIsSaving(false)
     }
   }
 
@@ -315,13 +331,12 @@ function Categories() {
     if (!confirmed) return
 
     try {
-      dataService.categories.delete(category.id)
+      await dataService.categories.delete(category.id)
       notify('Categoria excluída com sucesso.')
+      loadData()
     } catch (error) {
       notify(error?.message || 'Não foi possível excluir a categoria.', { tone: 'error' })
     }
-
-    loadData()
   }
 
   const handleCloseReassignModal = () => {
@@ -338,12 +353,12 @@ function Categories() {
 
     try {
       if (reassignTargetId) {
-        dataService.categories.reassignAndDelete(reassignCategory.id, reassignTargetId)
+        await dataService.categories.reassignAndDelete(reassignCategory.id, reassignTargetId)
         handleCloseReassignModal()
         loadData()
         notify('Categoria excluída e vínculos reatribuídos com sucesso.')
       } else {
-        dataService.categories.delete(reassignCategory.id)
+        await dataService.categories.delete(reassignCategory.id)
         handleCloseReassignModal()
         loadData()
         notify('Categoria excluída. Os vínculos ficaram sem categoria.')
@@ -394,6 +409,8 @@ function Categories() {
         </div>
       </header>
 
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
       <div className="tabs" role="tablist" aria-label="Filtrar por tipo" style={{ marginBottom: '24px' }}>
         <button
           role="tab"
@@ -429,7 +446,9 @@ function Categories() {
         </button>
       </div>
 
-      {filteredCategories.length === 0 ? (
+      {loading && !data ? (
+        <LoadingState />
+      ) : filteredCategories.length === 0 ? (
         <Card className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <Tags size={28} strokeWidth={1.5} />
@@ -568,6 +587,9 @@ function Categories() {
                 O tipo não pode ser alterado porque esta categoria possui vínculos.
               </p>
             )}
+            {errors.type && (
+              <p className="form-error" role="alert">{errors.type}</p>
+            )}
           </div>
           <div className="form-group">
             <label className="form-label">Ícone</label>
@@ -600,7 +622,7 @@ function Categories() {
             <Button variant="secondary" type="button" onClick={handleCloseModal}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
+            <Button variant="primary" type="submit" loading={isSaving}>
               {editingCategory ? 'Salvar alterações' : 'Criar categoria'}
             </Button>
           </div>

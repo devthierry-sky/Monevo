@@ -3,6 +3,20 @@
 
 const BRAPI_BASE_URL = 'https://brapi.dev/api'
 const BCB_BASE_URL = 'https://api.bcb.gov.br/dados/serie/bcdata.sgs'
+const BRAPI_TOKEN = import.meta.env?.VITE_BRAPI_API_KEY
+const REQUEST_TIMEOUT_MS = 15000
+
+// Timeout evita loading infinito quando a fonte externa não responde.
+function marketFetch(url, { auth = false } = {}) {
+  const headers = auth && BRAPI_TOKEN
+    ? { Authorization: `Bearer ${BRAPI_TOKEN}` }
+    : undefined
+
+  return fetch(url, {
+    ...(headers ? { headers } : {}),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  })
+}
 
 // Cache to avoid repeated requests
 const quoteCache = new Map()
@@ -56,7 +70,7 @@ export async function fetchQuote(ticker) {
   if (cached) return cached
 
   try {
-    const response = await fetch(`${BRAPI_BASE_URL}/quote/${ticker.toUpperCase()}?interval=1d&range=1d`)
+    const response = await marketFetch(`${BRAPI_BASE_URL}/quote/${ticker.toUpperCase()}?interval=1d&range=1d`, { auth: true })
     if (!response.ok) {
       if (response.status === 429) {
         console.warn(`Rate limited for ${ticker}`)
@@ -87,60 +101,18 @@ export async function fetchQuote(ticker) {
 }
 
 /**
- * Fetch multiple quotes at once (brapi.dev supports multiple tickers)
+ * Fetch multiple quotes, um ticker por vez, para que a falha de um não
+ * descarte as cotações dos demais.
  * @param {string[]} tickers - Array of tickers
  * @returns {Promise<Object[]>} Array of quote data
  */
 export async function fetchMultipleQuotes(tickers) {
   if (!tickers.length) return []
-  
+
   const uniqueTickers = [...new Set(tickers.map(t => t.toUpperCase()))]
-  const results = []
-  
-  // Check cache first
-  const uncachedTickers = []
-  for (const ticker of uniqueTickers) {
-    const cached = getFromCache(`quote_${ticker}`)
-    if (cached) {
-      results.push(cached)
-    } else {
-      uncachedTickers.push(ticker)
-    }
-  }
-  
-  if (!uncachedTickers.length) return results
-  
-  try {
-    const tickerParam = uncachedTickers.join(',')
-    const response = await fetch(`${BRAPI_BASE_URL}/quote/${tickerParam}?interval=1d&range=1d`)
-    if (!response.ok) {
-      if (response.status === 429) {
-        console.warn('Rate limited for multiple quotes')
-      }
-      return results
-    }
-    const data = await response.json()
-    if (data.results) {
-      for (const quote of data.results) {
-        const result = {
-          ticker: quote.symbol,
-          price: quote.regularMarketPrice,
-          change: quote.regularMarketChange,
-          changePercent: quote.regularMarketChangePercent,
-          currency: quote.currency,
-          marketTime: quote.regularMarketTime,
-          shortName: quote.shortName,
-          longName: quote.longName
-        }
-        setCache(`quote_${quote.symbol}`, result)
-        results.push(result)
-      }
-    }
-  } catch (error) {
-    console.error('Error fetching multiple quotes:', error)
-  }
-  
-  return results
+  const quotes = await Promise.all(uniqueTickers.map(ticker => fetchQuote(ticker)))
+
+  return quotes.filter(Boolean)
 }
 
 /**
@@ -154,7 +126,7 @@ export async function fetchCDIDailyRate() {
     const formatDate = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
     
     const url = `${BCB_BASE_URL}.12/dados?formato=json&dataInicial=${formatDate(startDate)}&dataFinal=${formatDate(today)}`
-    const response = await fetch(url)
+    const response = await marketFetch(url)
     if (!response.ok) return null
     
     const data = await response.json()
@@ -181,7 +153,7 @@ export async function fetchCDIAnnualRate() {
     const formatDate = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
     
     const url = `${BCB_BASE_URL}.4389/dados?formato=json&dataInicial=${formatDate(startDate)}&dataFinal=${formatDate(today)}`
-    const response = await fetch(url)
+    const response = await marketFetch(url)
     if (!response.ok) return null
     
     const data = await response.json()
@@ -271,14 +243,14 @@ export function normalizeTicker(ticker) {
 export function identifyAssetClass(ticker, categoryName) {
   const t = (ticker || '').toUpperCase()
   const c = (categoryName || '').toLowerCase()
-  
-  // FIIs typically end with 11
-  if (t.endsWith('11')) return 'FIIs'
-  
-  // ETFs typically end with 11 but are not FIIs, or known ETF tickers
+
+  // ETFs conhecidos também terminam em 11, então precisam vir antes dos FIIs.
   const etfTickers = ['BOVA11', 'SMAL11', 'IVVB11', 'FIXA11', 'IMAB11']
   if (etfTickers.includes(t)) return 'ETFs'
-  
+
+  // FIIs typically end with 11
+  if (t.endsWith('11')) return 'FIIs'
+
   // Check category name
   if (c.includes('fii') || c.includes('fundo imobiliário')) return 'FIIs'
   if (c.includes('etf')) return 'ETFs'

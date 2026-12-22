@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownCircle,
   CalendarDays,
@@ -25,9 +25,12 @@ import {
   Textarea,
   Select,
   Modal,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../../components/common'
 import { useValueVisibility, maskValue } from '../../context/ValueVisibilityContext'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import {
   DonutChart,
   PortfolioEvolutionChart,
@@ -61,9 +64,17 @@ const ASSET_COLORS = [
   '#8b949e'
 ]
 
+const EMPTY_DATA = { investments: [], transactions: [], categories: [] }
+
 function getTodayString() {
   const today = new Date()
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+}
+
+function toLocalDateString(value) {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 function getCurrentMonthKey() {
@@ -163,45 +174,53 @@ function SummaryCard({ icon: Icon, label, value, hint, tone = '', unavailable = 
 }
 
 function Investments({ onNavigate }) {
-  const { notify } = useFeedback()
+  const { notify, confirm } = useFeedback()
   const { hideValues } = useValueVisibility()
-  const [dataVersion, setDataVersion] = useState(0)
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [investments, transactions, categories] = await Promise.all([
+      dataService.investments.getAll({ signal }),
+      dataService.transactions.getAll({ signal }),
+      dataService.categories.getAll({ signal })
+    ])
+    return { investments, transactions, categories }
+  }, [])
+  const investments = data?.investments ?? EMPTY_DATA.investments
+  const allTransactions = data?.transactions ?? EMPTY_DATA.transactions
+  const categories = data?.categories ?? EMPTY_DATA.categories
   const [evolutionPeriod, setEvolutionPeriod] = useState(12)
   const [contributionsPeriod, setContributionsPeriod] = useState(12)
   const [expandedInvestmentId, setExpandedInvestmentId] = useState(null)
 
   const [isInvestmentModalOpen, setIsInvestmentModalOpen] = useState(false)
+  const [editingInvestment, setEditingInvestment] = useState(null)
   const [investmentForm, setInvestmentForm] = useState(createEmptyInvestmentForm)
   const [investmentErrors, setInvestmentErrors] = useState({})
+  const [isSavingInvestment, setIsSavingInvestment] = useState(false)
 
   const [contributionTarget, setContributionTarget] = useState(null)
   const [contributionForm, setContributionForm] = useState(createEmptyContributionForm)
   const [contributionErrors, setContributionErrors] = useState({})
+  const [isSavingContribution, setIsSavingContribution] = useState(false)
 
   // Market data state
   const [marketQuotes, setMarketQuotes] = useState({})
   const [cdiRates, setCdiRates] = useState({ daily: null, annual: null, updatedAt: null })
   const [isFetchingQuotes, setIsFetchingQuotes] = useState(false)
   const [quotesError, setQuotesError] = useState(null)
+  const marketRequestRef = useRef(0)
 
-  const refreshData = () => setDataVersion(version => version + 1)
+  const refreshData = reload
 
   // Fetch market quotes for all investments with tickers
-  const fetchMarketData = useCallback(async () => {
+  const fetchMarketData = useCallback(async (investmentList = []) => {
+    const requestId = ++marketRequestRef.current
     setIsFetchingQuotes(true)
     setQuotesError(null)
-    
+
     try {
-      const snapshot = {
-        investments: dataService.investments.getAll(),
-        transactions: dataService.transactions.getAll(),
-        categories: dataService.categories.getAll()
-      }
-      const { investments } = snapshot
-      
       // Collect unique tickers from investments
       const tickers = new Set()
-      investments.forEach(inv => {
+      investmentList.forEach(inv => {
         if (inv.ticker) tickers.add(normalizeTicker(inv.ticker))
         // Also check for ticker in notes or other fields
         if (inv.notes) {
@@ -209,38 +228,37 @@ function Investments({ onNavigate }) {
           if (potentialTickers) potentialTickers.forEach(t => tickers.add(t))
         }
       })
-      
+
       if (tickers.size > 0) {
         const quotes = await fetchMultipleQuotes([...tickers])
+        if (marketRequestRef.current !== requestId) return
         const quotesMap = {}
         quotes.forEach(q => { quotesMap[q.ticker] = q })
-        setMarketQuotes(quotesMap)
+        // Preserva cotações anteriores quando a fonte falha parcialmente.
+        setMarketQuotes(previous => ({ ...previous, ...quotesMap }))
+        if (quotes.length === 0) {
+          setQuotesError('Cotações indisponíveis para os tickers informados. Os valores anteriores foram mantidos.')
+        }
       }
-      
+
       // Fetch CDI rates
       const cdi = await getCDIRates()
+      if (marketRequestRef.current !== requestId) return
       setCdiRates(cdi)
-      
-    } catch (error) {
-      console.error('Error fetching market data:', error)
+    } catch (marketError) {
+      if (marketRequestRef.current !== requestId) return
+      console.error('Error fetching market data:', marketError)
       setQuotesError('Erro ao buscar cotações. Verifique sua conexão.')
     } finally {
-      setIsFetchingQuotes(false)
+      if (marketRequestRef.current === requestId) setIsFetchingQuotes(false)
     }
   }, [])
 
   // Fetch market data on mount and when data changes
   useEffect(() => {
-    fetchMarketData()
-  }, [dataVersion, fetchMarketData])
-
-  const snapshot = useMemo(() => ({
-    version: dataVersion,
-    investments: dataService.investments.getAll(),
-    transactions: dataService.transactions.getAll(),
-    categories: dataService.categories.getAll()
-  }), [dataVersion])
-  const { investments, transactions: allTransactions, categories } = snapshot
+    if (!data) return
+    fetchMarketData(data.investments)
+  }, [data, fetchMarketData])
 
   const investmentTransactions = useMemo(
     () => allTransactions.filter(transaction => transaction.type === 'investment'),
@@ -361,20 +379,31 @@ function Investments({ onNavigate }) {
       return null
     }
 
-    // Helper to calculate CDI-based return for renda fixa
-    const calculateRendaFixaValue = (investment, contributed) => {
+    // Helper to calculate CDI-based return for renda fixa, capitalizando
+    // cada aporte a partir da própria data (não desde o primeiro aporte).
+    const calculateRendaFixaValue = (investment, linkedContributions) => {
       const assetClass = identifyAssetClass(investment.ticker, investment.type)
       if (assetClass !== 'Renda Fixa') return null
-      
+
       const dailyRate = cdiRates.daily
       const cdiPercent = toFiniteNumber(investment.cdiPercent) ?? 1.0 // Default 100% CDI
-      const startDate = investment.date
-      if (!startDate || !dailyRate) return null
-      
-      const days = getBusinessDays(startDate, new Date())
-      if (days <= 0) return contributed
-      
-      return calculateCDIReturn(contributed, dailyRate, days, cdiPercent)
+      if (!dailyRate) return null
+
+      const parcels = [
+        { amount: toFiniteNumber(investment.amount) || 0, date: investment.date },
+        ...linkedContributions.map(contribution => ({
+          amount: toFiniteNumber(contribution.amount) || 0,
+          date: contribution.date
+        }))
+      ].filter(parcel => parcel.amount > 0 && parcel.date)
+
+      if (parcels.length === 0) return null
+
+      return parcels.reduce((sum, parcel) => {
+        const days = getBusinessDays(parcel.date, new Date())
+        if (days <= 0) return sum + parcel.amount
+        return sum + calculateCDIReturn(parcel.amount, dailyRate, days, cdiPercent)
+      }, 0)
     }
 
     const rows = investments.map((investment) => {
@@ -420,7 +449,7 @@ function Investments({ onNavigate }) {
       
       // 3. For Renda Fixa, calculate using CDI if no other value available
       if (currentValue === null && investment.type === 'Renda Fixa') {
-        currentValue = calculateRendaFixaValue(investment, contributed)
+        currentValue = calculateRendaFixaValue(investment, linkedContributions)
         if (currentValue !== null) {
           valueSource = 'cdi_calculated'
         }
@@ -451,16 +480,20 @@ function Investments({ onNavigate }) {
       }
     })
 
-    const rowsWithCurrentValue = rows.filter(row => row.currentValue !== null)
-    const totalCurrentValue = rowsWithCurrentValue.length === rows.length && rows.length > 0
-      ? rowsWithCurrentValue.reduce((sum, row) => sum + row.currentValue, 0)
-      : (rowsWithCurrentValue.length > 0 ? rowsWithCurrentValue.reduce((sum, row) => sum + row.currentValue, 0) : null)
+    // Só faz sentido comparar valor atual com o total aportado quando todas
+    // as posições têm valor atual; caso contrário o resultado seria parcial.
+    const allRowsHaveCurrentValue =
+      rows.length > 0 && rows.every(row => row.currentValue !== null)
+    const totalCurrentValue = allRowsHaveCurrentValue
+      ? rows.reduce((sum, row) => sum + row.currentValue, 0)
+      : null
+    const totalPositionContributed = rows.reduce((sum, row) => sum + row.contributed, 0)
     const totalProfitLoss = totalCurrentValue === null
       ? null
-      : totalCurrentValue - totalContributed
-    const totalReturnPct = totalProfitLoss === null || totalContributed <= 0
+      : totalCurrentValue - totalPositionContributed
+    const totalReturnPct = totalProfitLoss === null || totalPositionContributed <= 0
       ? null
-      : (totalProfitLoss / totalContributed) * 100
+      : (totalProfitLoss / totalPositionContributed) * 100
 
     const dividendFromInvestments = investments.reduce((sum, investment) => {
       if (!Array.isArray(investment.dividends)) return sum
@@ -551,13 +584,39 @@ function Investments({ onNavigate }) {
   )
 
   const openNewInvestment = () => {
+    setEditingInvestment(null)
     setInvestmentForm(createEmptyInvestmentForm())
+    setInvestmentErrors({})
+    setIsInvestmentModalOpen(true)
+  }
+
+  const openEditInvestment = (investment) => {
+    setEditingInvestment(investment)
+    setInvestmentForm({
+      name: investment.name || '',
+      type: investment.type || 'Renda Fixa',
+      institution: investment.institution || '',
+      amount: String(investment.amount ?? ''),
+      date: investment.date || getTodayString(),
+      notes: investment.notes || '',
+      ticker: investment.ticker || '',
+      cdiPercent: investment.cdiPercent === null || investment.cdiPercent === undefined
+        ? ''
+        : String(Number((investment.cdiPercent * 100).toFixed(6))),
+      quantity: investment.quantity === null || investment.quantity === undefined
+        ? ''
+        : String(investment.quantity),
+      currentPrice: investment.currentPrice === null || investment.currentPrice === undefined
+        ? ''
+        : String(investment.currentPrice)
+    })
     setInvestmentErrors({})
     setIsInvestmentModalOpen(true)
   }
 
   const closeInvestmentModal = () => {
     setIsInvestmentModalOpen(false)
+    setEditingInvestment(null)
     setInvestmentErrors({})
   }
 
@@ -565,6 +624,7 @@ function Investments({ onNavigate }) {
     const errors = {}
     const duplicate = investments.some(
       investment =>
+        investment.id !== editingInvestment?.id &&
         investment.name.trim().toLowerCase() === investmentForm.name.trim().toLowerCase() &&
         investment.type === investmentForm.type
     )
@@ -576,16 +636,22 @@ function Investments({ onNavigate }) {
       errors.amount = 'Informe um valor válido'
     }
     if (!investmentForm.date) errors.date = 'Informe a data do aporte inicial'
+    if (investmentForm.cdiPercent !== '' &&
+      (!Number.isFinite(Number(investmentForm.cdiPercent)) ||
+        Number(investmentForm.cdiPercent) < 0 ||
+        Number(investmentForm.cdiPercent) > 200)) {
+      errors.cdiPercent = 'Informe um percentual de CDI entre 0 e 200'
+    }
 
     setInvestmentErrors(errors)
     return Object.keys(errors).length === 0
   }
 
-  const handleCreateInvestment = (event) => {
+  const handleCreateInvestment = async (event) => {
     event.preventDefault()
-    if (!validateInvestmentForm()) return
+    if (!validateInvestmentForm() || isSavingInvestment) return
 
-    dataService.investments.create({
+    const payload = {
       name: investmentForm.name.trim(),
       type: investmentForm.type,
       institution: investmentForm.institution.trim(),
@@ -593,14 +659,51 @@ function Investments({ onNavigate }) {
       date: investmentForm.date,
       notes: investmentForm.notes.trim(),
       ticker: investmentForm.ticker?.trim().toUpperCase() || '',
-      cdiPercent: investmentForm.cdiPercent || null,
+      cdiPercent: investmentForm.cdiPercent === ''
+        ? null
+        : Number(investmentForm.cdiPercent) / 100,
       quantity: investmentForm.quantity ? Number(investmentForm.quantity) : null,
       currentPrice: investmentForm.currentPrice ? Number(investmentForm.currentPrice) : null
+    }
+
+    setIsSavingInvestment(true)
+
+    try {
+      if (editingInvestment) {
+        await dataService.investments.update(editingInvestment.id, payload)
+        notify('Investimento atualizado.')
+      } else {
+        await dataService.investments.create(payload)
+        notify('Investimento cadastrado. Registre aportes para acompanhar a evolução.')
+      }
+
+      closeInvestmentModal()
+      refreshData()
+    } catch (saveError) {
+      notify(saveError?.message || 'Não foi possível salvar o investimento.', { tone: 'error' })
+    } finally {
+      setIsSavingInvestment(false)
+    }
+  }
+
+  const handleDeleteInvestment = async (investment) => {
+    const confirmed = await confirm({
+      title: 'Excluir investimento?',
+      message: `"${investment.name}" será removido permanentemente.`,
+      warning: 'Os aportes vinculados permanecem em Movimentações, mas ficarão sem vínculo com o investimento.',
+      confirmText: 'Excluir investimento',
+      variant: 'danger'
     })
 
-    notify('Investimento cadastrado. Registre aportes para acompanhar a evolução.')
-    closeInvestmentModal()
-    refreshData()
+    if (!confirmed) return
+
+    try {
+      await dataService.investments.delete(investment.id)
+      notify('Investimento excluído.')
+      refreshData()
+    } catch (deleteError) {
+      notify(deleteError?.message || 'Não foi possível excluir o investimento.', { tone: 'error' })
+    }
   }
 
   const openContribution = (investment) => {
@@ -624,9 +727,9 @@ function Investments({ onNavigate }) {
     return Object.keys(errors).length === 0
   }
 
-  const handleCreateContribution = (event) => {
+  const handleCreateContribution = async (event) => {
     event.preventDefault()
-    if (!validateContributionForm() || !contributionTarget) return
+    if (!validateContributionForm() || !contributionTarget || isSavingContribution) return
 
     const category =
       categories.find(
@@ -644,19 +747,27 @@ function Investments({ onNavigate }) {
       return
     }
 
-    dataService.transactions.create({
-      description: `Aporte · ${contributionTarget.name}`,
-      amount: Number(contributionForm.amount),
-      type: 'investment',
-      categoryId: category.id,
-      date: contributionForm.date,
-      notes: contributionForm.notes.trim(),
-      investmentId: contributionTarget.id
-    })
+    setIsSavingContribution(true)
 
-    notify('Aporte registrado e vinculado ao investimento.')
-    closeContribution()
-    refreshData()
+    try {
+      await dataService.transactions.create({
+        description: `Aporte · ${contributionTarget.name}`,
+        amount: Number(contributionForm.amount),
+        type: 'investment',
+        categoryId: category.id,
+        date: contributionForm.date,
+        notes: contributionForm.notes.trim(),
+        investmentId: contributionTarget.id
+      })
+
+      notify('Aporte registrado e vinculado ao investimento.')
+      closeContribution()
+      refreshData()
+    } catch (saveError) {
+      notify(saveError?.message || 'Não foi possível registrar o aporte.', { tone: 'error' })
+    } finally {
+      setIsSavingContribution(false)
+    }
   }
 
   const toggleDetails = (investmentId) => {
@@ -681,7 +792,7 @@ function Investments({ onNavigate }) {
           <Button
             variant="secondary"
             size="sm"
-            onClick={fetchMarketData}
+            onClick={() => fetchMarketData(investments)}
             disabled={isFetchingQuotes}
             aria-label="Atualizar cotações de mercado"
           >
@@ -694,6 +805,9 @@ function Investments({ onNavigate }) {
           </Button>
         </div>
       </header>
+
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
       {(model.lastQuotesUpdate || (cdiRates.updatedAt && new Date(cdiRates.updatedAt).getTime())) && (
         <div className="investment-market-info" style={{
           display: 'flex',
@@ -710,23 +824,26 @@ function Investments({ onNavigate }) {
         }}>
           {model.lastQuotesUpdate && (
             <span>
-              <strong>Cotações:</strong> atualizado em {formatDate(model.lastQuotesUpdate.toISOString().split('T')[0])} às {model.lastQuotesUpdate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+              <strong>Cotações:</strong> atualizado em {formatDate(toLocalDateString(model.lastQuotesUpdate))} às {model.lastQuotesUpdate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
             </span>
           )}
           {cdiRates.updatedAt && (
             <span>
-              <strong>CDI:</strong> {cdiRates.annual ? `${(cdiRates.annual * 100).toFixed(2)}% a.a.` : '—'} (atualizado em {formatDate(new Date(cdiRates.updatedAt).toISOString().split('T')[0])})
-            </span>
-          )}
-          {quotesError && (
-            <span style={{ color: 'var(--color-danger)' }}>
-              {quotesError}
+              <strong>CDI:</strong> {cdiRates.annual ? `${(cdiRates.annual * 100).toFixed(2)}% a.a.` : '—'} (atualizado em {formatDate(toLocalDateString(cdiRates.updatedAt))})
             </span>
           )}
         </div>
       )}
 
-      {!hasData ? (
+      {quotesError && (
+        <p className="form-error" role="alert" style={{ marginTop: '8px' }}>
+          {quotesError}
+        </p>
+      )}
+
+      {loading && !data ? (
+        <LoadingState />
+      ) : !hasData ? (
         <Card className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <TrendingUp size={28} strokeWidth={1.5} />
@@ -1017,6 +1134,20 @@ function Investments({ onNavigate }) {
                           <Button
                             variant="ghost"
                             size="sm"
+                            onClick={() => openEditInvestment(investment)}
+                          >
+                            Editar
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDeleteInvestment(investment)}
+                          >
+                            Excluir
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             onClick={() => toggleDetails(investment.id)}
                             aria-expanded={isExpanded}
                             aria-controls={`investment-details-${investment.id}`}
@@ -1150,7 +1281,7 @@ function Investments({ onNavigate }) {
       <Modal
         isOpen={isInvestmentModalOpen}
         onClose={closeInvestmentModal}
-        title="Novo investimento"
+        title={editingInvestment ? 'Editar investimento' : 'Novo investimento'}
         size="md"
       >
         <form onSubmit={handleCreateInvestment} noValidate>
@@ -1221,7 +1352,8 @@ function Investments({ onNavigate }) {
               min="0"
               max="200"
               value={investmentForm.cdiPercent}
-              onChange={(event) => setInvestmentForm({ ...investmentForm, cdiPercent: event.target.value ? Number(event.target.value) / 100 : '' })}
+              onChange={(event) => setInvestmentForm({ ...investmentForm, cdiPercent: event.target.value })}
+              error={investmentErrors.cdiPercent}
               placeholder="Ex: 100 (para 100% do CDI)"
             />
           </div>
@@ -1259,8 +1391,8 @@ function Investments({ onNavigate }) {
             <Button variant="secondary" type="button" onClick={closeInvestmentModal}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
-              Cadastrar investimento
+            <Button variant="primary" type="submit" loading={isSavingInvestment}>
+              {editingInvestment ? 'Salvar alterações' : 'Cadastrar investimento'}
             </Button>
           </div>
         </form>
@@ -1312,7 +1444,7 @@ function Investments({ onNavigate }) {
             <Button variant="secondary" type="button" onClick={closeContribution}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
+            <Button variant="primary" type="submit" loading={isSavingContribution}>
               Registrar aporte
             </Button>
           </div>

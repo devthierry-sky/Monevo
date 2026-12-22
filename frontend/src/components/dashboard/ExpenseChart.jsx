@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 import { BarChart } from 'lucide-react'
 import { Card } from '../common'
-import { dataService } from '../../services/dataService'
+import { getExpensesByCategory } from '../../services/calculations'
 import '../../App.css'
 
 function ExpenseChart({ expenses, categories, currencyFormatter }) {
   const expensesByCategory = useMemo(() => {
-    return dataService.calculations.getExpensesByCategory(expenses, categories)
+    return getExpensesByCategory(expenses, categories)
   }, [expenses, categories])
 
   const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0)

@@ -32,6 +32,12 @@ function handleServiceError(error, res, action) {
     })
   }
 
+  if (error.code === 'BUDGET_CONFLICT' || error.code === 'P2002') {
+    return res.status(409).json({
+      error: 'Já existe um orçamento para esta categoria neste mês.'
+    })
+  }
+
   console.error(error)
   return res.status(500).json({ error: `Erro ao ${action} orçamento.` })
 }

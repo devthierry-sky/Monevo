@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { dataService } from '../../services/dataService'
 import {
   Button,
@@ -48,11 +48,35 @@ export function TransactionFormModal({
   onSaved,
   defaultType = 'expense'
 }) {
-  const [categories] = useState(() => dataService.categories.getAll())
+  const [categories, setCategories] = useState([])
+  const [categoriesLoading, setCategoriesLoading] = useState(false)
   const [formData, setFormData] = useState(() =>
     transaction ? formFromTransaction(transaction) : createEmptyForm(defaultType)
   )
   const [errors, setErrors] = useState({})
+  const [submitError, setSubmitError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen) return
+
+    const controller = new AbortController()
+    setCategoriesLoading(true)
+
+    dataService.categories
+      .getAll({ signal: controller.signal })
+      .then(setCategories)
+      .catch(error => {
+        if (error?.name !== 'AbortError') {
+          setSubmitError(error?.message || 'Não foi possível carregar as categorias.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCategoriesLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [isOpen])
 
   const availableCategories = categories.filter(c => c.type === formData.type)
 
@@ -67,9 +91,9 @@ export function TransactionFormModal({
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    if (!validateForm()) return
+    if (!validateForm() || isSaving) return
 
     const transactionData = {
       description: formData.description.trim(),
@@ -80,12 +104,22 @@ export function TransactionFormModal({
       notes: formData.notes.trim()
     }
 
-    const savedTransaction = transaction
-      ? dataService.transactions.update(transaction.id, transactionData)
-      : dataService.transactions.create(transactionData)
+    setIsSaving(true)
+    setSubmitError('')
 
-    onSaved?.(savedTransaction)
-    onClose?.()
+    try {
+      const savedTransaction = transaction
+        ? await dataService.transactions.update(transaction.id, transactionData)
+        : await dataService.transactions.create(transactionData)
+
+      onSaved?.(savedTransaction)
+      onClose?.()
+    } catch (error) {
+      // Mantém o formulário aberto e os dados preenchidos em caso de falha.
+      setSubmitError(error?.message || 'Não foi possível salvar a movimentação.')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -148,10 +182,11 @@ export function TransactionFormModal({
           onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
           error={errors.categoryId}
           options={availableCategories.map(c => ({ value: c.id, label: c.name }))}
-          placeholder="Selecione uma categoria"
+          placeholder={categoriesLoading ? 'Carregando categorias…' : 'Selecione uma categoria'}
+          disabled={categoriesLoading}
           required
         />
-        {availableCategories.length === 0 && (
+        {availableCategories.length === 0 && !categoriesLoading && (
           <p className="form-hint" role="status">
             Nenhuma categoria de {CATEGORY_TYPE_LABELS[formData.type]} cadastrada. Crie uma em Categorias.
           </p>
@@ -164,11 +199,14 @@ export function TransactionFormModal({
           placeholder="Detalhes adicionais..."
           rows={3}
         />
+        {submitError && (
+          <p className="form-error" role="alert">{submitError}</p>
+        )}
         <div className="card-footer">
-          <Button variant="secondary" type="button" onClick={onClose}>
+          <Button variant="secondary" type="button" onClick={onClose} disabled={isSaving}>
             Cancelar
           </Button>
-          <Button variant="primary" type="submit">
+          <Button variant="primary" type="submit" loading={isSaving}>
             {transaction ? 'Salvar alterações' : 'Salvar movimentação'}
           </Button>
         </div>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { installMemoryStorage } from './helpers/memoryStorage.js'
 
 installMemoryStorage()
-const { getCDIRates } = await import('../src/services/marketData.js')
+const { getCDIRates, identifyAssetClass } = await import('../src/services/marketData.js')
 
 const originalFetch = globalThis.fetch
 
@@ -36,4 +36,12 @@ test('com a API do BCB usa as taxas reais e grava cache', async () => {
   assert.equal(rates.daily, 0.000508)
   assert.equal(rates.annual, 0.1365)
   assert.ok(localStorage.getItem('cdi_rates'))
+})
+
+test('ETFs conhecidos são classificados antes do sufixo 11 de FII', () => {
+  assert.equal(identifyAssetClass('BOVA11'), 'ETFs')
+  assert.equal(identifyAssetClass('XPLG11'), 'FIIs')
+  assert.equal(identifyAssetClass('PETR4'), 'Ações')
+  assert.equal(identifyAssetClass('', 'Renda Fixa'), 'Renda Fixa')
+  assert.equal(identifyAssetClass('', 'Fundo imobiliário'), 'FIIs')
 })

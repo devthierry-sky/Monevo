@@ -1,39 +1,44 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { FileSpreadsheet, FileText, Search, X, Filter, SlidersHorizontal } from 'lucide-react'
 import { dataService } from '../services/dataService'
 import { applyTransactionFilters, createDefaultFilters, getAvailableCategories, calculateTransactionSummary, getAvailablePeriods, hasActiveFilters, resetFilters, TRANSACTION_TYPES, SORT_OPTIONS } from '../services/transactionFilters'
-import { formatCurrency, formatDate, formatMonthYear } from '../utils/formatters'
+import { formatCurrency, formatDate, formatMonthYear, getCurrentMonthYear } from '../utils/formatters'
 import {
   Button,
   Card,
   TypeBadge,
   Badge,
-  useFeedback
+  useFeedback,
+  LoadingState,
+  ErrorState
 } from '../components/common'
 import { TransactionFormModal } from '../components/transactions/TransactionFormModal'
 import { ExcelExportModal } from '../components/transactions/ExcelExportModal'
 import { useValueVisibility, maskValue } from '../context/ValueVisibilityContext'
+import { useAsyncData } from '../hooks/useAsyncData'
 import '../App.css'
 
+const EMPTY_DATA = { transactions: [], categories: [] }
+
 function Transactions({ onNavigate }) {
-  const { confirm } = useFeedback()
+  const { confirm, notify } = useFeedback()
   const { hideValues } = useValueVisibility()
-  const [transactions, setTransactions] = useState([])
-  const [categories, setCategories] = useState([])
+  const { data, loading, error, reload } = useAsyncData(async ({ signal }) => {
+    const [transactions, categories] = await Promise.all([
+      dataService.transactions.getAll({ signal }),
+      dataService.categories.getAll({ signal })
+    ])
+    return { transactions, categories }
+  }, [])
+  const transactions = data?.transactions ?? EMPTY_DATA.transactions
+  const categories = data?.categories ?? EMPTY_DATA.categories
   const [filters, setFilters] = useState(() => createDefaultFilters())
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isExportModalOpen, setIsExportModalOpen] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState(null)
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false)
 
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const loadData = () => {
-    setTransactions(dataService.transactions.getAll())
-    setCategories(dataService.categories.getAll())
-  }
+  const loadData = reload
 
   // Centralized filter logic
   const filteredTransactions = useMemo(() => {
@@ -50,8 +55,13 @@ function Transactions({ onNavigate }) {
   }, [transactions, filters.monthYear])
 
   const availablePeriods = useMemo(() => {
-    return getAvailablePeriods(transactions)
-  }, [transactions])
+    const periods = new Set(getAvailablePeriods(transactions))
+    // O mês corrente (padrão do filtro) e o mês selecionado precisam existir
+    // no seletor mesmo sem movimentações.
+    periods.add(getCurrentMonthYear())
+    if (filters.monthYear) periods.add(filters.monthYear)
+    return [...periods].sort((a, b) => b.localeCompare(a))
+  }, [transactions, filters.monthYear])
 
   const activeFiltersCount = useMemo(() => {
     return hasActiveFilters(filters)
@@ -118,8 +128,12 @@ function Transactions({ onNavigate }) {
     )
 
     if (confirmed) {
-      dataService.transactions.delete(transaction.id)
-      loadData()
+      try {
+        await dataService.transactions.delete(transaction.id)
+        loadData()
+      } catch (deleteError) {
+        notify(deleteError?.message || 'Não foi possível excluir a movimentação.', { tone: 'error' })
+      }
     }
   }
 
@@ -153,20 +167,24 @@ function Transactions({ onNavigate }) {
         </div>
       </header>
 
-      <div className="summary-grid">
-        <Card className="summary-card income">
-          <p className="summary-card-label">Total de receitas</p>
-          <p className="summary-card-value">{maskValue(formatCurrency(summary.income), hideValues)}</p>
-        </Card>
-        <Card className="summary-card expense">
-          <p className="summary-card-label">Total de despesas</p>
-          <p className="summary-card-value">{maskValue(formatCurrency(summary.expense), hideValues)}</p>
-        </Card>
-        <Card className="summary-card investment">
-          <p className="summary-card-label">Total investido</p>
-          <p className="summary-card-value">{maskValue(formatCurrency(summary.investment), hideValues)}</p>
-        </Card>
-      </div>
+      {error && <ErrorState message={error.message} onRetry={reload} />}
+
+      {data && (
+        <div className="summary-grid">
+          <Card className="summary-card income">
+            <p className="summary-card-label">Total de receitas</p>
+            <p className="summary-card-value">{maskValue(formatCurrency(summary.income), hideValues)}</p>
+          </Card>
+          <Card className="summary-card expense">
+            <p className="summary-card-label">Total de despesas</p>
+            <p className="summary-card-value">{maskValue(formatCurrency(summary.expense), hideValues)}</p>
+          </Card>
+          <Card className="summary-card investment">
+            <p className="summary-card-label">Total investido</p>
+            <p className="summary-card-value">{maskValue(formatCurrency(summary.investment), hideValues)}</p>
+          </Card>
+        </div>
+      )}
 
       <Card className="filters-bar">
         <div className="filters-row">
@@ -339,7 +357,9 @@ function Transactions({ onNavigate }) {
           <h2 className="section-title">Histórico de movimentações ({filteredTransactions.length})</h2>
         </div>
 
-        {filteredTransactions.length === 0 ? (
+        {loading && !data ? (
+          <LoadingState />
+        ) : filteredTransactions.length === 0 ? (
           <Card className="empty-state">
             <div className="empty-state-icon" aria-hidden="true">
               <FileText size={28} strokeWidth={1.5} />

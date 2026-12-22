@@ -2,6 +2,9 @@ import { useEffect, useId, useRef } from 'react'
 import { AlertTriangle, Info, X } from 'lucide-react'
 import { IconButton } from './Button'
 
+// Pilha de modais abertos: Escape fecha apenas o mais recente.
+const openModals = []
+
 export function Modal({
   isOpen,
   onClose,
@@ -29,6 +32,8 @@ export function Modal({
   useEffect(() => {
     if (!isOpen) return
 
+    const token = Symbol('modal')
+    openModals.push(token)
     previousActiveElement.current = document.activeElement
     document.body.style.overflow = 'hidden'
     const focusTarget = initialFocusRef?.current || modalRef.current
@@ -54,7 +59,9 @@ export function Modal({
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        onCloseRef.current?.()
+        if (openModals[openModals.length - 1] === token) {
+          onCloseRef.current?.()
+        }
       }
       if (event.key === 'Tab') {
         trapFocus(event)
@@ -64,7 +71,9 @@ export function Modal({
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      document.body.style.overflow = ''
+      const index = openModals.indexOf(token)
+      if (index !== -1) openModals.splice(index, 1)
+      if (openModals.length === 0) document.body.style.overflow = ''
       previousActiveElement.current?.focus()
     }
   }, [isOpen, initialFocusRef])

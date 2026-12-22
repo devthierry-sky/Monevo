@@ -27,15 +27,52 @@ const transactionSchema = z.object({
   type: z.enum(['income', 'expense', 'investment']),
   date: dateSchema,
   categoryId: z.string().uuid().nullable().optional(),
-  notes: z.string().nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
   recurringBillId: z.string().uuid().nullable().optional(),
-  recurringOccurrenceDate: dateSchema.nullable().optional()
+  recurringOccurrenceDate: dateSchema.nullable().optional(),
+  investmentId: z.string().uuid().nullable().optional()
 })
 
 function handleError(error, res, action) {
   if (error.message === 'INVALID_CATEGORY') {
     return res.status(400).json({
       error: 'Categoria inexistente ou incompatível com o tipo de movimentação.'
+    })
+  }
+
+  if (error.message === 'INVALID_INVESTMENT') {
+    return res.status(400).json({
+      error: 'Aportes só podem ser vinculados a investimentos em movimentações do tipo investimento.'
+    })
+  }
+
+  if (error.message === 'INVALID_RECURRING_LINK') {
+    return res.status(400).json({
+      error: 'Informe a conta recorrente e a data da ocorrência juntas.'
+    })
+  }
+
+  if (error.message === 'RECURRING_LINK_REQUIRES_EXPENSE') {
+    return res.status(400).json({
+      error: 'Ocorrências recorrentes só podem ser vinculadas a movimentações do tipo despesa.'
+    })
+  }
+
+  if (error.message === 'RECURRING_LINK_LOCKED') {
+    return res.status(400).json({
+      error: 'O vínculo com conta recorrente não pode ser alterado por esta movimentação. Use a página de contas recorrentes.'
+    })
+  }
+
+  if (error.message === 'DUPLICATE_OCCURRENCE' || error.code === 'P2002') {
+    return res.status(409).json({
+      error: 'Já existe uma movimentação para esta ocorrência.'
+    })
+  }
+
+  if (error.code === 'P2034') {
+    return res.status(409).json({
+      error: 'Conflito ao salvar a movimentação. Tente novamente.'
     })
   }
 

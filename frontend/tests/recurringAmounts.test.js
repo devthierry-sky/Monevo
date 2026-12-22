@@ -1,123 +1,97 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { installMemoryStorage } from './helpers/memoryStorage.js'
+import { installFetchMock, jsonResponse } from './helpers/mockApi.js'
 
-installMemoryStorage()
 const { dataService } = await import('../src/services/dataService.js')
-const stored = key => JSON.parse(localStorage.getItem(key) || '[]')
 
-beforeEach(() => localStorage.clear())
+let calls
+let handler
 
-function createBill(overrides = {}) {
-  return dataService.recurringBills.create({
-    description: 'Energia', amount: 200, categoryId: 'cat-house', dueDay: 10,
-    startDate: '2026-12-10', endDate: null, frequency: 'monthly', ...overrides
-  })
-}
-
-test('conta existente sem amountMode é normalizada como fixa', () => {
-  localStorage.setItem('monevo_recurring_bills', JSON.stringify([
-    { id: 'legacy', description: 'Água', amount: 80, categoryId: 'cat-house', dueDay: 5,
-      startDate: '2026-12-05', frequency: 'monthly' }
-  ]))
-  const bill = dataService.recurringBills.getById('legacy')
-  assert.equal(bill.amountMode, 'fixed')
-  assert.deepEqual(bill.occurrenceAmounts, {})
-  const [occurrence] = dataService.recurringBills.getOccurrences('legacy', '2026-12-01', '2026-12-31')
-  assert.equal(occurrence.amount, 80)
+beforeEach(() => {
+  handler = () => []
+  calls = installFetchMock(call => handler(call))
 })
 
-test('conta variável edita uma ocorrência sem afetar as demais', () => {
-  const bill = createBill({ amountMode: 'variable' })
-  const result = dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 275.5)
-  assert.equal(result.transaction, null)
-  assert.equal(result.transactionUpdated, false)
-  const occurrences = dataService.recurringBills.getOccurrences(bill.id, '2026-12-01', '2027-02-28')
-  assert.equal(occurrences.find(o => o.dueDate === '2026-12-10').amount, 275.5)
-  assert.equal(occurrences.find(o => o.dueDate === '2027-01-10').amount, 200)
-  assert.equal(dataService.recurringBills.getById(bill.id).amount, 200)
-})
+test('setOccurrenceAmount chama PUT com data e valor no contrato do backend', async () => {
+  handler = call => (call.method === 'PUT'
+    ? { message: 'Valor da ocorrência atualizado.', amount: 310, transactionUpdated: true }
+    : [])
 
-test('marcar paga usa o valor da ocorrência e o histórico o preserva', () => {
-  const bill = createBill({ amountMode: 'variable' })
-  dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 275.5)
-  const result = dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
-  assert.equal(result.created, true)
-  assert.equal(stored('monevo_transactions')[0].amount, 275.5)
-  assert.equal(result.bill.occurrenceAmounts['2026-12-10'], 275.5)
+  const result = await dataService.recurringBills.setOccurrenceAmount('bill-1', '2026-12-10', 310)
 
-  dataService.recurringBills.update(bill.id, { amount: 999 })
-  const paid = dataService.recurringBills.getOccurrences(bill.id, '2026-12-01', '2026-12-31')[0]
-  assert.equal(paid.amount, 275.5)
-  assert.equal(stored('monevo_transactions')[0].amount, 275.5)
-})
-
-test('editar valor de ocorrência paga atualiza a despesa vinculada sem duplicar', () => {
-  const bill = createBill({ amountMode: 'variable' })
-  const { transaction } = dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
-  localStorage.setItem('monevo_transactions', JSON.stringify([
-    ...stored('monevo_transactions'),
-    { id: 'manual', description: 'Energia', amount: 200, type: 'expense', categoryId: 'cat-house', date: '2026-12-10' }
-  ]))
-
-  const result = dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 310)
   assert.equal(result.transactionUpdated, true)
-  assert.equal(result.transaction.id, transaction.id)
-  const transactions = stored('monevo_transactions')
-  assert.equal(transactions.length, 2)
-  assert.equal(transactions.find(t => t.id === transaction.id).amount, 310)
-  assert.equal(transactions.find(t => t.id === 'manual').amount, 200)
+  const put = calls.find(c => c.method === 'PUT')
+  assert.ok(put.url.endsWith('/recurring-bills/bill-1/occurrences/2026-12-10/amount'))
+  assert.deepEqual(put.body, { amount: 310 })
 })
 
-test('desmarcar remove só a despesa e preserva o valor para remarcar', () => {
-  const bill = createBill({ amountMode: 'variable' })
-  dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 275.5)
-  dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
-  dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', false)
-  assert.equal(stored('monevo_transactions').length, 0)
-  assert.equal(dataService.recurringBills.getById(bill.id).occurrenceAmounts['2026-12-10'], 275.5)
-  dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
-  assert.equal(stored('monevo_transactions')[0].amount, 275.5)
+test('toggleOccurrencePaid usa PATCH ao pagar e DELETE ao desmarcar', async () => {
+  handler = call => {
+    if (call.method === 'PATCH') return { created: true, transaction: { id: 'tx-1' } }
+    if (call.method === 'DELETE') return { removed: true }
+    return []
+  }
+
+  const paid = await dataService.recurringBills.toggleOccurrencePaid('bill-1', '2026-12-10', true)
+  const unpaid = await dataService.recurringBills.toggleOccurrencePaid('bill-1', '2026-12-10', false)
+
+  assert.equal(paid.created, true)
+  assert.equal(unpaid.removed, true)
+
+  const patch = calls.find(c => c.method === 'PATCH')
+  const del = calls.find(c => c.method === 'DELETE')
+  assert.ok(patch.url.endsWith('/recurring-bills/bill-1/occurrences/2026-12-10/payment'))
+  assert.ok(del.url.endsWith('/recurring-bills/bill-1/occurrences/2026-12-10/payment'))
 })
 
-test('setOccurrenceAmount valida modo, valor, data e existência da conta', () => {
-  const fixed = createBill()
-  assert.throws(
-    () => dataService.recurringBills.setOccurrenceAmount(fixed.id, '2026-12-10', 100),
-    error => error.field === 'amountMode'
+test('erro de conta fixa chega com a mensagem do backend', async () => {
+  handler = () => jsonResponse(
+    { error: 'Somente contas com valor variável permitem alterar o valor de uma ocorrência.' },
+    400
   )
-  const variable = createBill({ amountMode: 'variable' })
-  assert.throws(
-    () => dataService.recurringBills.setOccurrenceAmount(variable.id, '2026-12-10', 0),
-    error => error.field === 'amount'
+
+  await assert.rejects(
+    dataService.recurringBills.setOccurrenceAmount('bill-1', '2026-12-10', 99),
+    error => error.status === 400 && /valor variável/.test(error.message)
   )
-  assert.throws(
-    () => dataService.recurringBills.setOccurrenceAmount(variable.id, '2026-13-40', 100),
-    error => error.field === 'amount'
-  )
-  assert.equal(dataService.recurringBills.setOccurrenceAmount('missing', '2026-12-10', 100), null)
 })
 
-test('mudar de variável para fixo remove overrides não pagos e preserva os pagos', () => {
-  const bill = createBill({ amountMode: 'variable' })
-  dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 250)
-  dataService.recurringBills.setOccurrenceAmount(bill.id, '2027-01-10', 300)
-  dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
+test('update de conta recorrente mescla o registro atual e envia o contrato completo', async () => {
+  const current = {
+    id: 'bill-1',
+    description: 'Internet',
+    amount: 100,
+    amountMode: 'variable',
+    categoryId: 'cat-1',
+    dueDay: 5,
+    frequency: 'monthly',
+    startDate: '2026-01-05',
+    endDate: null,
+    paidOccurrences: ['2026-12-05'],
+    occurrenceAmounts: { '2026-12-05': 120 },
+    legacyStatusMigrated: true
+  }
 
-  const updated = dataService.recurringBills.update(bill.id, { amountMode: 'fixed' })
-  assert.equal(updated.amountMode, 'fixed')
-  assert.deepEqual(updated.occurrenceAmounts, { '2026-12-10': 250 })
-  assert.equal(stored('monevo_transactions')[0].amount, 250)
-  const next = dataService.recurringBills.getOccurrences(bill.id, '2027-01-01', '2027-01-31')[0]
-  assert.equal(next.amount, 200)
-})
+  handler = call => {
+    if (call.method === 'GET') return current
+    if (call.method === 'PUT') return { ...current, ...call.body, amount: Number(call.body.amount) }
+    return []
+  }
 
-test('relatório mensal usa o valor efetivo da ocorrência variável', async () => {
-  const { buildFinancialReportData } = await import('../src/services/excelExport.js')
-  const bill = createBill({ amountMode: 'variable' })
-  dataService.recurringBills.setOccurrenceAmount(bill.id, '2026-12-10', 275.5)
-  dataService.recurringBills.toggleOccurrencePaid(bill.id, '2026-12-10', true)
-  const report = buildFinancialReportData('2026-12', dataService.transactions.getAll(), [])
-  assert.equal(report.expenseCents, 27550)
-  assert.equal(report.totalCount, 1)
+  const updated = await dataService.recurringBills.update('bill-1', { amount: 150 })
+
+  assert.equal(updated.amount, 150)
+  assert.equal(updated.description, 'Internet')
+  const put = calls.find(c => c.method === 'PUT')
+  assert.deepEqual(put.body, {
+    description: 'Internet',
+    amount: 150,
+    amountMode: 'variable',
+    categoryId: 'cat-1',
+    dueDay: 5,
+    frequency: 'monthly',
+    startDate: '2026-01-05',
+    endDate: null,
+    legacyStatusMigrated: true
+  })
 })

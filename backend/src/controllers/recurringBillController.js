@@ -60,6 +60,24 @@ function handleError(error, res, action) {
     })
   }
 
+  if (error.message === 'INVALID_OCCURRENCE_AMOUNT') {
+    return res.status(400).json({
+      error: 'O valor da ocorrência deve ser positivo.'
+    })
+  }
+
+  if (error.code === 'P2002') {
+    return res.status(409).json({
+      error: 'Esta ocorrência já possui uma movimentação vinculada.'
+    })
+  }
+
+  if (error.code === 'P2034') {
+    return res.status(409).json({
+      error: 'Conflito ao processar a ocorrência. Tente novamente.'
+    })
+  }
+
   if (error.message === 'BILL_NOT_FOUND' || error.code === 'P2025') {
     return res.status(404).json({
       error: 'Conta recorrente não encontrada.'
